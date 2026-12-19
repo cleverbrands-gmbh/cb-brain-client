@@ -55,6 +55,8 @@ Der Kontext-Hook zeigt Mo bis Fr höchstens einmal je Stunde den Satz des Tools,
 
 ## Wenn der Wiki-Kontext fehlt
 
+Der Kontext-Hook arbeitet nur in Ordnern, in denen der Abschnitt „CleverBrands-Wiki“ gilt (Regeldatei im Ordner, darüber oder im Claude-Profil, angelegt von `/wiki-setup`). Außerhalb sendet er nichts an die Firmensuche. Prüfskript: `/usr/bin/python3 tests/pruefe-bereich.py`.
+
 Der Kontext-Hook blockiert nie und meldet sich nicht, wenn etwas schiefgeht. Was er gefunden hat, steht in `~/.cb-brain/logs/hook.log`, sobald er das Skript nicht laden kann.
 
 ## Was liegt wo

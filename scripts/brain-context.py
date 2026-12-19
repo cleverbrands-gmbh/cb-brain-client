@@ -43,6 +43,59 @@ def selbst_update() -> None:
         return
 
 
+ABSCHNITT = re.compile(r"^## CleverBrands-Wiki\b", re.M)
+REGELDATEIEN = ("CLAUDE.md", "AGENTS.md", "CLAUDE.local.md", os.path.join(".claude", "CLAUDE.md"))
+BEREICH_STEMPEL = os.path.join(CB_HOME, "bereich-hinweis")
+
+
+def _hat_abschnitt(pfad: str) -> bool:
+    try:
+        with open(pfad, encoding="utf-8", errors="replace") as fh:
+            return bool(ABSCHNITT.search(fh.read(400_000)))
+    except OSError:
+        return False
+
+
+def im_cb_bereich(cwd) -> bool:
+    """Der Hook arbeitet nur dort, wo der Abschnitt „CleverBrands-Wiki“ gilt: in einer Regeldatei des
+    Arbeitsordners, eines Ordners darüber oder des Claude-Profils. Das sind die Stellen, die /wiki-setup
+    anlegt und die Claude selbst als Regeln lädt. Überall sonst geht nichts an die Firmensuche.
+    CB_HOOK_UEBERALL=1 stellt das frühere Verhalten wieder her."""
+    try:
+        if os.environ.get("CB_HOOK_UEBERALL") == "1":
+            return True
+        profil = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+        if _hat_abschnitt(os.path.join(profil, "CLAUDE.md")):
+            return True
+        ordner = os.path.realpath(cwd if isinstance(cwd, str) and cwd else os.getcwd())
+        for _ in range(40):
+            if any(_hat_abschnitt(os.path.join(ordner, name)) for name in REGELDATEIEN):
+                return True
+            eltern = os.path.dirname(ordner)
+            if eltern == ordner:
+                break
+            ordner = eltern
+        return False
+    except Exception:
+        return False  # im Zweifel nichts senden
+
+
+def bereich_hinweis() -> str:
+    """Einmal je Rechner erklären, warum der Hook hier schweigt. Danach bleibt er außerhalb still."""
+    try:
+        if os.path.exists(BEREICH_STEMPEL):
+            return ""
+        os.makedirs(CB_HOME, exist_ok=True)
+        with open(BEREICH_STEMPEL, "w", encoding="utf-8") as fh:
+            fh.write(time.strftime("%Y-%m-%dT%H:%M:%S"))
+        return ("<cb-plugin>Das CleverBrands-Plugin sendet Eingaben nur noch aus Ordnern mit dem Abschnitt "
+                "„CleverBrands-Wiki“ an die Firmensuche. In diesem Ordner fehlt er, deshalb bleibt das Plugin hier still. "
+                "Sag das dem Nutzer einmal in einem Satz und nenne /wiki-setup für den Fall, dass dies ein "
+                "CleverBrands-Ordner ist. Danach nicht wieder erwähnen.</cb-plugin>")
+    except Exception:
+        return ""
+
+
 def update_hinweis() -> str:
     """Einmaliger Hinweis nach einem Update; die Notiz wird beim Lesen gelöscht."""
     try:
@@ -310,11 +363,20 @@ def main() -> None:
     # Update-Prüfung und Hinweis vor allen frühen Rücksprüngen und vor dem Laden von cbtool:
     # sie laufen auch bei kurzen Prompts, Slash-Befehlen und wenn cbtool.py kaputt ist.
     selbst_update()
+    try:
+        inp = json.load(sys.stdin)
+    except Exception:
+        inp = None
+    # Die Grenze steht vor allem anderen: außerhalb eines CleverBrands-Ordners kein Hinweis und keine Suche.
+    if not im_cb_bereich(inp.get("cwd") if isinstance(inp, dict) else None):
+        hinweis = bereich_hinweis()
+        if hinweis:
+            print(hinweis)
+        return
     for hinweis in (update_hinweis(), begruessung(), kasse_hinweis()):
         if hinweis:
             print(hinweis)
     try:
-        inp = json.load(sys.stdin)
         if not isinstance(inp, dict):
             return
         for hinweis in (erledigt_hinweis(inp), abschluss_hinweis(inp)):

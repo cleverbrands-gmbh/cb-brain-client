@@ -8,7 +8,7 @@
       "name": "cb-brain-client",
       "source": "./",
       "description": "CleverBrands Wiki in Claude Code: Kontext-Hook, /drop, /wiki, /wiki-setup, /wiki-extract, /aufgaben, /offen, /ware, /kasse, /erledigt, /journal, /kontakt, /projekte.",
-      "version": "0.21.0"
+      "version": "0.22.0"
     }
   ],
   "description": "Plugins von CleverBrands für Claude Code."

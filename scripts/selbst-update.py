@@ -17,6 +17,8 @@ from datetime import datetime
 
 PLUGIN = "cb-brain-client@cleverbrands"
 MARKETPLACE = "cleverbrands"
+TEAM_PLUGIN = "team@cb-skills"
+TEAM_MARKETPLACE = "cb-skills"
 HOME = os.path.expanduser("~/.cb-brain")
 NOTE = os.path.join(HOME, "update-note")
 LOCK = os.path.join(HOME, "update.lock")
@@ -109,6 +111,22 @@ def run(cli: str, *args: str) -> tuple[int, str]:
         return -1, type(e).__name__
 
 
+def team_skills(cli: str) -> None:
+    """Hält die Team-Skills (team@cb-skills) auf demselben Weg aktuell, wenn sie im Profil installiert sind.
+    Wer sie nicht hat, bekommt sie hier nicht. Fehler landen nur im Log."""
+    try:
+        with open(os.path.join(config_dir(), "plugins", "installed_plugins.json"), encoding="utf-8") as fh:
+            entries = json.load(fh)["plugins"].get(TEAM_PLUGIN) or []
+        if not any(e.get("scope") == "user" for e in entries):
+            return
+        rc_m, out_m = run(cli, "marketplace", "update", TEAM_MARKETPLACE)
+        rc_p, out_p = run(cli, "update", TEAM_PLUGIN)
+        ok = rc_m == 0 and rc_p == 0
+        log(f"team-skills ergebnis={'ok' if ok else 'fehler'}" + ("" if ok else f" marketplace={rc_m}:{out_m!r} update={rc_p}:{out_p!r}"))
+    except Exception as e:  # noqa: BLE001
+        log(f"team-skills abbruch: {type(e).__name__}")
+
+
 def main() -> None:
     root = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("CLAUDE_PLUGIN_ROOT")
     cli = find_claude()
@@ -143,6 +161,7 @@ def main() -> None:
         if rc_p != 0:
             detail += f" update={rc_p}:{out_p!r}"
         log(f"vorher={before} nachher={after} ergebnis={result}{detail}")
+        team_skills(cli)
     finally:
         try:
             os.remove(LOCK)

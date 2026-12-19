@@ -127,7 +127,7 @@ REGEL = "**Erledigt:** <Titel> (<Größe>). Eintragen?"
 
 
 def hook(h: str, prompt: str, sitzung) -> str:
-    env = dict(os.environ, HOME=h, CB_NO_AUTOUPDATE="1", CB_TOOL_URL="http://127.0.0.1:9")
+    env = dict(os.environ, HOME=h, CB_HOOK_UEBERALL="1", CB_NO_AUTOUPDATE="1", CB_TOOL_URL="http://127.0.0.1:9")
     inp = {"prompt": prompt, "hook_event_name": "UserPromptSubmit"}
     if sitzung is not None:
         inp["session_id"] = sitzung
