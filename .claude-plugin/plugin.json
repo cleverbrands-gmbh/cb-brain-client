@@ -1,7 +1,7 @@
 {
   "name": "cb-brain-client",
   "description": "CleverBrands Wiki in Claude Code: jede Frage bekommt Wiki-Kontext, /drop wirft Wissen in die Inbox, /wiki fragt das Wiki, /aufgaben arbeitet die eigenen Aufgaben aus dem Tool ab, /offen legt am Ende einer Sitzung offene Punkte als Aufgaben an (nur nach Ja), /ware liest Bestellungen, Sendungen, Bestand, Bestellplanung und Absatz, verschiebt den bestätigten Termin einer PO und meldet Meilensteine und Wareneingänge (beides erst als Vorschau, eingetragen nur nach Ja), /kasse zeigt die Kaffeekasse und meldet Zahlungen (nur nach Ja), /erledigt trägt abgeschlossene Arbeit für die Bruno-Punkte ein (nur nach Ja), /journal liest das Betriebs-Journal (was ist passiert) und trägt Übergaben, Zusagen und Entscheidungen ein (nur nach Ja), /kontakt holt vor jeder Mail die Kontaktgeschichte (wer, was offen ist, fertige Gmail-Suche), damit sich kein Bot bei bekannten Kontakten neu vorstellt, /projekte liest die Projekt-Akte und bucht Bezüge und Schritte (erst als Vorschau, eingetragen nur nach Ja).",
-  "version": "0.21.0",
+  "version": "0.22.0",
   "author": { "name": "CleverBrands" },
   "keywords": ["cleverbrands", "wiki", "company-brain", "aufgaben", "supply-chain"]
 }

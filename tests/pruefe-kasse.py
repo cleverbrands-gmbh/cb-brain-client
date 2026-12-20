@@ -379,6 +379,7 @@ cb.urllib.request.urlopen = langsam
 anfragen.clear()
 alt_in, alt_out = sys.stdin, sys.stdout
 sys.stdin, sys.stdout = io.StringIO(json.dumps({"prompt": "Wie ist der Stand bei der Bestellung PO-049 von Gechem?", "session_id": "s1"})), io.StringIO()
+os.environ["CB_HOOK_UEBERALL"] = "1"  # das Budget gilt unabhängig von der Ordner-Grenze
 bc.START = t0 = time.time()
 try:
     bc.main()
@@ -391,7 +392,7 @@ pruefe(f"Budget: Suche bekam {anfragen[1]['timeout']:.2f} s statt 4 s", anfragen
 
 # Echter Prozess mit /usr/bin/python3: Start, Stempel, abgewiesene Verbindung (127.0.0.1:9), Exit 0 ohne stderr.
 stempel_weg()
-env = dict(os.environ, HOME=home, CB_NO_AUTOUPDATE="1", CB_TOOL_URL="http://127.0.0.1:9")
+env = dict(os.environ, HOME=home, CB_HOOK_UEBERALL="1", CB_NO_AUTOUPDATE="1", CB_TOOL_URL="http://127.0.0.1:9")
 t0 = time.time()
 r = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "brain-context.py")], input=json.dumps({"prompt": "kurz"}),
                    capture_output=True, text=True, env=env, timeout=20)

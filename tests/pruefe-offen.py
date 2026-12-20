@@ -39,7 +39,7 @@ pruefe("Regex bleibt billig (200 Läufe mit 80 Zeichen < 1 s)", time.time() - t 
 
 
 def hook(home: str, prompt: str, sitzung) -> str:
-    env = dict(os.environ, HOME=home, CB_NO_AUTOUPDATE="1", CB_TOOL_URL="http://127.0.0.1:9")
+    env = dict(os.environ, HOME=home, CB_HOOK_UEBERALL="1", CB_NO_AUTOUPDATE="1", CB_TOOL_URL="http://127.0.0.1:9")
     inp = {"prompt": prompt, "hook_event_name": "UserPromptSubmit"}
     if sitzung is not None:
         inp["session_id"] = sitzung
@@ -81,7 +81,7 @@ pruefe("danach wieder einmal je Sitzung", "/offen" not in hook(home, "tschüss",
 pruefe("Review B6: ohne Sitzungs-ID kein Hinweis", "/offen" not in hook(home, "tschüss", None))
 pruefe("ohne Schlüssel kein Hinweis", "/offen" not in hook(tempfile.mkdtemp(), "danke, das wars", "E"))
 
-env = dict(os.environ, HOME=home, CB_NO_AUTOUPDATE="1")
+env = dict(os.environ, HOME=home, CB_HOOK_UEBERALL="1", CB_NO_AUTOUPDATE="1")
 for roh in ("kein json", "[1,2]", ""):
     r = subprocess.run([sys.executable, HOOK], input=roh, capture_output=True, text=True, env=env, timeout=20)
     pruefe(f"Eingabe {roh!r}: Exit 0, still", r.returncode == 0 and "/offen" not in r.stdout)

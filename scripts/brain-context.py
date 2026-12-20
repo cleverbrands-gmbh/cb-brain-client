@@ -43,6 +43,133 @@ def selbst_update() -> None:
         return
 
 
+ABSCHNITT = re.compile(r"^\ufeff?[ \t]{0,3}## CleverBrands-Wiki\b", re.M | re.I)
+REGELDATEIEN = ("CLAUDE.md", "AGENTS.md", "CLAUDE.local.md", os.path.join(".claude", "CLAUDE.md"))
+BEREICH_STEMPEL = os.path.join(CB_HOME, "bereich-hinweis")
+# Ein Ordner gilt auch ohne Abschnitt als CleverBrands-Ordner, wenn sein Git-Repo zu einem Firmenkonto gehört
+# oder ein Ordnername im Pfad „cleverbrands“ enthält. Weitere Konten: eine Zeile je Konto in ~/.cb-brain/konten.
+FIRMENKONTEN = ("cleverbrands-gmbh", "maximiliandannemann-cb")
+# Nur das Remote „origin“ zählt, nie ein Submodul oder ein zweites Remote. Der Host muss github.com sein;
+# bei der Kurzform user@host:konto/repo auch ein SSH-Alias ohne Punkt, der „github“ enthält (github-cb).
+GIT_ORIGIN = re.compile(r'^\[remote "origin"\]\s*$([^\[]*)', re.M)
+GIT_URL = re.compile(r"^\s*url\s*=\s*(\S+)\s*$", re.M | re.I)
+GIT_HTTP = re.compile(r"^(?:https?|ssh|git)://(?:[^@/\s]+@)?github\.com(?::\d+)?/([\w.-]+)/", re.I)
+GIT_SCP = re.compile(r"^[^@/\s:]+@([^:/\s]+):([\w.-]+)/", re.I)
+
+
+def _konto_aus_url(url: str) -> str:
+    m = GIT_HTTP.match(url)
+    if m:
+        return m.group(1).lower()
+    m = GIT_SCP.match(url)
+    if m:
+        host = m.group(1).lower()
+        if host == "github.com" or ("." not in host and "github" in host):
+            return m.group(2).lower()
+    return ""
+
+
+def _firmenkonten() -> set:
+    konten = set(FIRMENKONTEN)
+    try:
+        with open(os.path.join(CB_HOME, "konten"), encoding="utf-8", errors="replace") as fh:
+            konten |= {z.strip().lower() for z in fh.read(4000).splitlines() if z.strip() and not z.startswith("#")}
+    except Exception:
+        pass
+    return konten
+
+
+def _git_konten(ordner: str) -> set:
+    """GitHub-Konten der Remotes des Repos in diesem Ordner. Liest nur .git/config, startet kein Programm."""
+    try:
+        git = os.path.join(ordner, ".git")
+        if os.path.isfile(git):  # Worktree: .git ist eine Datei mit dem Verweis
+            with open(git, encoding="utf-8", errors="replace") as fh:
+                m = re.match(r"gitdir:\s*(.+)", fh.read(2000))
+            if not m:
+                return set()
+            git = os.path.normpath(os.path.join(ordner, m.group(1).strip()))
+            try:
+                with open(os.path.join(git, "commondir"), encoding="utf-8", errors="replace") as fh:
+                    git = os.path.normpath(os.path.join(git, fh.read(2000).strip()))
+            except OSError:
+                pass
+        with open(os.path.join(git, "config"), encoding="utf-8", errors="replace") as fh:
+            text = fh.read(200_000)
+        urls = [u for teil in GIT_ORIGIN.findall(text) for u in GIT_URL.findall(teil)]
+        return {k for k in map(_konto_aus_url, urls) if k}
+    except OSError:
+        return set()
+
+
+def _hat_abschnitt(pfad: str) -> bool:
+    try:
+        with open(pfad, encoding="utf-8", errors="replace") as fh:
+            return bool(ABSCHNITT.search(fh.read(400_000)))
+    except OSError:
+        return False
+
+
+def im_cb_bereich(cwd) -> bool:
+    """Der Hook arbeitet nur in CleverBrands-Ordnern. Ein Ordner zählt, wenn eines davon gilt:
+    1. Der Abschnitt „CleverBrands-Wiki“ steht in einer Regeldatei des Arbeitsordners, eines Ordners darüber
+       oder des Claude-Profils (das legt /wiki-setup an).
+    2. Das Git-Repo des Ordners oder eines Ordners darüber hat ein Remote bei einem Firmenkonto.
+    3. Ein Ordnername im Pfad unterhalb des Benutzerordners enthält „cleverbrands“.
+    Die Suche nach oben endet vor dem Benutzerordner: Was dort liegt, gilt nicht für alle Ordner darunter.
+    Überall sonst geht nichts an die Firmensuche.
+    CB_HOOK_UEBERALL=1 stellt das frühere Verhalten wieder her."""
+    try:
+        if os.environ.get("CB_HOOK_UEBERALL") == "1":
+            return True
+        profil = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+        if _hat_abschnitt(os.path.join(profil, "CLAUDE.md")):
+            return True
+        ordner = os.path.realpath(cwd if isinstance(cwd, str) and cwd else os.getcwd())
+        if not os.path.isdir(ordner):
+            return False
+        heim = os.path.realpath(os.path.expanduser("~"))
+        unter_heim = ordner == heim or ordner.startswith(heim + os.sep)
+        teile = (os.path.relpath(ordner, heim) if unter_heim else ordner).split(os.sep)
+        # Versteckte Ordner (Profile wie ~/.claude-cleverbrands) zählen nicht als Firmenordner.
+        if any("cleverbrands" in teil.lower() and not teil.startswith(".") for teil in teile):
+            return True
+        konten = _firmenkonten()
+        start = ordner
+        for _ in range(40):
+            if unter_heim and ordner == heim:
+                # Der Benutzerordner zählt nur für sich selbst (wer dort /wiki-setup ausgeführt hat), nie für Ordner darunter.
+                return ordner == start and any(_hat_abschnitt(os.path.join(heim, name)) for name in REGELDATEIEN[:3])
+            if any(_hat_abschnitt(os.path.join(ordner, name)) for name in REGELDATEIEN):
+                return True
+            if _git_konten(ordner) & konten:
+                return True
+            eltern = os.path.dirname(ordner)
+            if eltern == ordner:
+                break
+            ordner = eltern
+        return False
+    except Exception:
+        return False  # im Zweifel nichts senden
+
+
+def bereich_hinweis() -> str:
+    """Einmal je Rechner erklären, warum der Hook hier schweigt. Danach bleibt er außerhalb still."""
+    try:
+        if os.path.exists(BEREICH_STEMPEL):
+            return ""
+        os.makedirs(CB_HOME, exist_ok=True)
+        with open(BEREICH_STEMPEL, "w", encoding="utf-8") as fh:
+            fh.write(time.strftime("%Y-%m-%dT%H:%M:%S"))
+        return ("<cb-plugin>Das CleverBrands-Plugin sendet Eingaben nur noch aus CleverBrands-Ordnern an die Firmensuche. "
+                "Dieser Ordner ist nicht als solcher erkennbar (kein Abschnitt „CleverBrands-Wiki“, kein Repo eines "
+                "Firmenkontos, kein „cleverbrands“ im Pfad), deshalb bleibt das Plugin hier still. "
+                "Sag das dem Nutzer einmal in einem Satz und nenne /wiki-setup für den Fall, dass dies ein "
+                "CleverBrands-Ordner ist. Danach nicht wieder erwähnen.</cb-plugin>")
+    except Exception:
+        return ""
+
+
 def update_hinweis() -> str:
     """Einmaliger Hinweis nach einem Update; die Notiz wird beim Lesen gelöscht."""
     try:
@@ -310,11 +437,20 @@ def main() -> None:
     # Update-Prüfung und Hinweis vor allen frühen Rücksprüngen und vor dem Laden von cbtool:
     # sie laufen auch bei kurzen Prompts, Slash-Befehlen und wenn cbtool.py kaputt ist.
     selbst_update()
+    try:
+        inp = json.load(sys.stdin)
+    except Exception:
+        inp = None
+    # Die Grenze steht vor allem anderen: außerhalb eines CleverBrands-Ordners kein Hinweis und keine Suche.
+    if not im_cb_bereich(inp.get("cwd") if isinstance(inp, dict) else None):
+        hinweis = bereich_hinweis()
+        if hinweis:
+            print(hinweis)
+        return
     for hinweis in (update_hinweis(), begruessung(), kasse_hinweis()):
         if hinweis:
             print(hinweis)
     try:
-        inp = json.load(sys.stdin)
         if not isinstance(inp, dict):
             return
         for hinweis in (erledigt_hinweis(inp), abschluss_hinweis(inp)):
