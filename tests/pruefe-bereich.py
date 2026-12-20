@@ -73,6 +73,27 @@ pruefe("Unterordner eines Firmen-Repos zählt", bc.im_cb_bereich(ordner("r1", "s
 pruefe("Worktree eines Firmen-Repos zählt", bc.im_cb_bereich(repo("r3", "https://github.com/cleverbrands-gmbh/shop.git", worktree=True)))
 pruefe("fremdes Repo zählt nicht", not bc.im_cb_bereich(repo("r4", "https://github.com/anderefirma/cleverbrands-gmbh.git")))
 pruefe("ähnlicher Kontoname zählt nicht", not bc.im_cb_bereich(repo("r5", "https://github.com/cleverbrands-gmbh-fake/x.git")))
+pruefe("fremder Host mit github.com im Namen zählt nicht", not bc.im_cb_bereich(repo("r7", "https://notgithub.com/cleverbrands-gmbh/x.git")))
+pruefe("github.com nur im Pfad zählt nicht", not bc.im_cb_bereich(repo("r8", "https://gitlab.example.com/mirror/github.com/cleverbrands-gmbh/x.git")))
+pruefe("SSH-Alias github-cb zählt", bc.im_cb_bereich(repo("r9", "git@github-cb:cleverbrands-gmbh/x.git")))
+pruefe("SSH mit fremdem Host zählt nicht", not bc.im_cb_bereich(repo("r10", "git@notgithub.com:cleverbrands-gmbh/x.git")))
+r11 = repo("r11", "https://github.com/privat/meins.git")
+with open(os.path.join(r11, ".git", "config"), "a") as fh:
+    fh.write('[remote "upstream"]\n\turl = https://github.com/cleverbrands-gmbh/shop.git\n'
+             '[submodule "x"]\n\turl = https://github.com/cleverbrands-gmbh/teil.git\n')
+pruefe("privates Repo mit Firmen-Submodul und zweitem Remote zählt nicht", not bc.im_cb_bereich(r11))
+pruefe("Überschrift mit kleinem b und BOM zählt", bc.im_cb_bereich(ordner("cb7", datei="CLAUDE.md", text="\ufeff## Cleverbrands-Wiki\n")))
+# Benutzerordner: weder sein Name noch eine Regeldatei dort macht alles darunter zum Firmenordner.
+heim2 = ordner("Users", "anna.cleverbrands")
+os.environ["HOME"] = heim2
+os.environ["CLAUDE_CONFIG_DIR"] = ordner("Users", "anna.cleverbrands", ".claude-privat")  # anderes Profil aktiv
+ordner("Users", "anna.cleverbrands", datei=os.path.join(".claude", "CLAUDE.md"))
+ordner("Users", "anna.cleverbrands", datei="CLAUDE.md")
+pruefe("„cleverbrands“ im Namen des Benutzerordners zählt nicht", not bc.im_cb_bereich(ordner("Users", "anna.cleverbrands", "privat")))
+pruefe("versteckter Profilordner mit „cleverbrands“ zählt nicht", not bc.im_cb_bereich(ordner("Users", "anna.cleverbrands", ".claude-cleverbrands", "x")))
+pruefe("Firmenordner unter dem Benutzerordner zählt", bc.im_cb_bereich(ordner("Users", "anna.cleverbrands", "projects", "cleverbrands", "shop")))
+os.environ["HOME"] = home
+del os.environ["CLAUDE_CONFIG_DIR"]
 with open(os.path.join(home, ".cb-brain", "konten"), "w") as fh:
     fh.write("# weitere Konten\nZusatzKonto\n")
 pruefe("Konto aus ~/.cb-brain/konten zählt", bc.im_cb_bereich(repo("r6", "https://github.com/zusatzkonto/x.git")))

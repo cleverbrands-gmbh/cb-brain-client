@@ -43,13 +43,30 @@ def selbst_update() -> None:
         return
 
 
-ABSCHNITT = re.compile(r"^## CleverBrands-Wiki\b", re.M)
+ABSCHNITT = re.compile(r"^\ufeff?[ \t]{0,3}## CleverBrands-Wiki\b", re.M | re.I)
 REGELDATEIEN = ("CLAUDE.md", "AGENTS.md", "CLAUDE.local.md", os.path.join(".claude", "CLAUDE.md"))
 BEREICH_STEMPEL = os.path.join(CB_HOME, "bereich-hinweis")
 # Ein Ordner gilt auch ohne Abschnitt als CleverBrands-Ordner, wenn sein Git-Repo zu einem Firmenkonto gehört
 # oder ein Ordnername im Pfad „cleverbrands“ enthält. Weitere Konten: eine Zeile je Konto in ~/.cb-brain/konten.
 FIRMENKONTEN = ("cleverbrands-gmbh", "maximiliandannemann-cb")
-GIT_KONTO = re.compile(r"^\s*url\s*=\s*\S*github\.com[:/]([\w.-]+)/", re.M | re.I)
+# Nur das Remote „origin“ zählt, nie ein Submodul oder ein zweites Remote. Der Host muss github.com sein;
+# bei der Kurzform user@host:konto/repo auch ein SSH-Alias ohne Punkt, der „github“ enthält (github-cb).
+GIT_ORIGIN = re.compile(r'^\[remote "origin"\]\s*$([^\[]*)', re.M)
+GIT_URL = re.compile(r"^\s*url\s*=\s*(\S+)\s*$", re.M | re.I)
+GIT_HTTP = re.compile(r"^(?:https?|ssh|git)://(?:[^@/\s]+@)?github\.com(?::\d+)?/([\w.-]+)/", re.I)
+GIT_SCP = re.compile(r"^[^@/\s:]+@([^:/\s]+):([\w.-]+)/", re.I)
+
+
+def _konto_aus_url(url: str) -> str:
+    m = GIT_HTTP.match(url)
+    if m:
+        return m.group(1).lower()
+    m = GIT_SCP.match(url)
+    if m:
+        host = m.group(1).lower()
+        if host == "github.com" or ("." not in host and "github" in host):
+            return m.group(2).lower()
+    return ""
 
 
 def _firmenkonten() -> set:
@@ -78,7 +95,9 @@ def _git_konten(ordner: str) -> set:
             except OSError:
                 pass
         with open(os.path.join(git, "config"), encoding="utf-8", errors="replace") as fh:
-            return {k.lower() for k in GIT_KONTO.findall(fh.read(200_000))}
+            text = fh.read(200_000)
+        urls = [u for teil in GIT_ORIGIN.findall(text) for u in GIT_URL.findall(teil)]
+        return {k for k in map(_konto_aus_url, urls) if k}
     except OSError:
         return set()
 
@@ -96,7 +115,8 @@ def im_cb_bereich(cwd) -> bool:
     1. Der Abschnitt „CleverBrands-Wiki“ steht in einer Regeldatei des Arbeitsordners, eines Ordners darüber
        oder des Claude-Profils (das legt /wiki-setup an).
     2. Das Git-Repo des Ordners oder eines Ordners darüber hat ein Remote bei einem Firmenkonto.
-    3. Ein Ordnername im Pfad enthält „cleverbrands“.
+    3. Ein Ordnername im Pfad unterhalb des Benutzerordners enthält „cleverbrands“.
+    Die Suche nach oben endet vor dem Benutzerordner: Was dort liegt, gilt nicht für alle Ordner darunter.
     Überall sonst geht nichts an die Firmensuche.
     CB_HOOK_UEBERALL=1 stellt das frühere Verhalten wieder her."""
     try:
@@ -108,10 +128,16 @@ def im_cb_bereich(cwd) -> bool:
         ordner = os.path.realpath(cwd if isinstance(cwd, str) and cwd else os.getcwd())
         if not os.path.isdir(ordner):
             return False
-        if any("cleverbrands" in teil.lower() for teil in ordner.split(os.sep)):
+        heim = os.path.realpath(os.path.expanduser("~"))
+        unter_heim = ordner == heim or ordner.startswith(heim + os.sep)
+        teile = (os.path.relpath(ordner, heim) if unter_heim else ordner).split(os.sep)
+        # Versteckte Ordner (Profile wie ~/.claude-cleverbrands) zählen nicht als Firmenordner.
+        if any("cleverbrands" in teil.lower() and not teil.startswith(".") for teil in teile):
             return True
         konten = _firmenkonten()
         for _ in range(40):
+            if unter_heim and ordner == heim:
+                break
             if any(_hat_abschnitt(os.path.join(ordner, name)) for name in REGELDATEIEN):
                 return True
             if _git_konten(ordner) & konten:
