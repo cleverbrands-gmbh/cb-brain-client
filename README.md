@@ -12,7 +12,7 @@ Python 3.9 oder neuer, also alles, was macOS ab Werk mitbringt. Prüfen mit `pyt
 2. Im Terminal, im Ordner deines Vaults:
 
    ```
-   claude plugin marketplace add maximiliandannemann-cb/cb-brain-client && claude plugin install cb-brain-client@cleverbrands
+   claude plugin marketplace add cleverbrands-gmbh/cb-brain-client && claude plugin install cb-brain-client@cleverbrands
    ```
 
 3. In Claude Code: `/wiki-setup <schlüssel>`.
