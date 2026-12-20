@@ -49,6 +49,35 @@ pruefe("Erwähnung im Fließtext zählt nicht", not bc.im_cb_bereich(
 pruefe("ähnliche Überschrift zählt nicht", not bc.im_cb_bereich(
     ordner("cb6", datei="CLAUDE.md", text="## CleverBrands-Wikipedia\n")))
 pruefe("fehlender Ordner: still", not bc.im_cb_bereich(os.path.join(tmp, "gibt", "es", "nicht")))
+
+def repo(name, url, worktree=False):
+    pfad = ordner(name)
+    os.makedirs(os.path.join(pfad, ".git"), exist_ok=True)
+    with open(os.path.join(pfad, ".git", "config"), "w") as fh:
+        fh.write('[core]\n\tbare = false\n[remote "origin"]\n\turl = ' + url + "\n")
+    if not worktree:
+        return pfad
+    wt = os.path.join(pfad, ".git", "worktrees", "w")
+    os.makedirs(wt)
+    with open(os.path.join(wt, "commondir"), "w") as fh:
+        fh.write("../..\n")
+    baum = ordner(name + "-baum")
+    with open(os.path.join(baum, ".git"), "w") as fh:
+        fh.write("gitdir: " + wt + "\n")
+    return baum
+
+
+pruefe("Repo des Firmenkontos (https) zählt ohne Abschnitt", bc.im_cb_bereich(repo("r1", "https://github.com/cleverbrands-gmbh/shop.git")))
+pruefe("Repo des Firmenkontos (ssh) zählt", bc.im_cb_bereich(repo("r2", "git@github.com:CleverBrands-GmbH/shop.git")))
+pruefe("Unterordner eines Firmen-Repos zählt", bc.im_cb_bereich(ordner("r1", "src", "a")))
+pruefe("Worktree eines Firmen-Repos zählt", bc.im_cb_bereich(repo("r3", "https://github.com/cleverbrands-gmbh/shop.git", worktree=True)))
+pruefe("fremdes Repo zählt nicht", not bc.im_cb_bereich(repo("r4", "https://github.com/anderefirma/cleverbrands-gmbh.git")))
+pruefe("ähnlicher Kontoname zählt nicht", not bc.im_cb_bereich(repo("r5", "https://github.com/cleverbrands-gmbh-fake/x.git")))
+with open(os.path.join(home, ".cb-brain", "konten"), "w") as fh:
+    fh.write("# weitere Konten\nZusatzKonto\n")
+pruefe("Konto aus ~/.cb-brain/konten zählt", bc.im_cb_bereich(repo("r6", "https://github.com/zusatzkonto/x.git")))
+os.remove(os.path.join(home, ".cb-brain", "konten"))
+pruefe("Ordnername mit „cleverbrands“ im Pfad zählt", bc.im_cb_bereich(ordner("CleverBrands-Exports", "a")))
 os.environ["CB_HOOK_UEBERALL"] = "1"
 pruefe("CB_HOOK_UEBERALL=1 stellt das alte Verhalten her", bc.im_cb_bereich(fremd))
 del os.environ["CB_HOOK_UEBERALL"]

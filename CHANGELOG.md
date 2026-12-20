@@ -3,7 +3,8 @@
 ## 0.22.0 (19.12.2026)
 
 - Der Kontext-Hook arbeitet nur noch in CleverBrands-Ordnern. Er sendet und zeigt etwas, wenn der Abschnitt „CleverBrands-Wiki“ in einer Regeldatei gilt: `CLAUDE.md`, `AGENTS.md`, `CLAUDE.local.md` oder `.claude/CLAUDE.md` im Arbeitsordner oder einem Ordner darüber, oder `CLAUDE.md` im Claude-Profil. Das sind die Stellen, die `/wiki-setup` anlegt. Überall sonst geht keine Eingabe an die Firmensuche, und Kasse, Bruno-Regel und `/offen`-Erinnerung bleiben aus.
-- Wer das Plugin in einem Ordner ohne den Abschnitt nutzt, bekommt einmal je Rechner einen Hinweis mit dem Verweis auf `/wiki-setup`. Danach bleibt der Hook dort still.
+- Ein Ordner gilt auch ohne den Abschnitt als CleverBrands-Ordner, wenn sein Git-Repo ein Remote bei einem Firmenkonto hat (`cleverbrands-gmbh`, `maximiliandannemann-cb`, weitere in `~/.cb-brain/konten`) oder ein Ordnername im Pfad „cleverbrands“ enthält. So fehlen die Wiki-Treffer nicht in einem frisch geklonten Firmen-Repo.
+- Wer das Plugin in einem Ordner nutzt, der so nicht erkennbar ist, bekommt einmal je Rechner einen Hinweis mit dem Verweis auf `/wiki-setup`. Danach bleibt der Hook dort still.
 - Die Befehle (`/wiki`, `/ware`, `/aufgaben` und die anderen) funktionieren weiter in jedem Ordner. Sie senden nur, was die Person ausdrücklich fragt.
 - `CB_HOOK_UEBERALL=1` stellt das frühere Verhalten wieder her.
 - Das Selbst-Update hält auch die Team-Skills (`team@cb-skills`) aktuell, wenn sie im Profil installiert sind. Wer sie nicht hat, bekommt sie dadurch nicht.
