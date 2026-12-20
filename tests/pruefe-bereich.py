@@ -91,6 +91,9 @@ ordner("Users", "anna.cleverbrands", datei=os.path.join(".claude", "CLAUDE.md"))
 ordner("Users", "anna.cleverbrands", datei="CLAUDE.md")
 pruefe("„cleverbrands“ im Namen des Benutzerordners zählt nicht", not bc.im_cb_bereich(ordner("Users", "anna.cleverbrands", "privat")))
 pruefe("versteckter Profilordner mit „cleverbrands“ zählt nicht", not bc.im_cb_bereich(ordner("Users", "anna.cleverbrands", ".claude-cleverbrands", "x")))
+pruefe("Benutzerordner selbst mit Abschnitt in ~/CLAUDE.md zählt", bc.im_cb_bereich(heim2))
+with open(os.path.join(heim2, ".cb-brain-konten-test"), "wb") as fh:
+    fh.write("x".encode("utf-16"))
 pruefe("Firmenordner unter dem Benutzerordner zählt", bc.im_cb_bereich(ordner("Users", "anna.cleverbrands", "projects", "cleverbrands", "shop")))
 os.environ["HOME"] = home
 del os.environ["CLAUDE_CONFIG_DIR"]

@@ -72,9 +72,9 @@ def _konto_aus_url(url: str) -> str:
 def _firmenkonten() -> set:
     konten = set(FIRMENKONTEN)
     try:
-        with open(os.path.join(CB_HOME, "konten"), encoding="utf-8") as fh:
+        with open(os.path.join(CB_HOME, "konten"), encoding="utf-8", errors="replace") as fh:
             konten |= {z.strip().lower() for z in fh.read(4000).splitlines() if z.strip() and not z.startswith("#")}
-    except OSError:
+    except Exception:
         pass
     return konten
 
@@ -90,7 +90,7 @@ def _git_konten(ordner: str) -> set:
                 return set()
             git = os.path.normpath(os.path.join(ordner, m.group(1).strip()))
             try:
-                with open(os.path.join(git, "commondir"), encoding="utf-8") as fh:
+                with open(os.path.join(git, "commondir"), encoding="utf-8", errors="replace") as fh:
                     git = os.path.normpath(os.path.join(git, fh.read(2000).strip()))
             except OSError:
                 pass
@@ -135,9 +135,11 @@ def im_cb_bereich(cwd) -> bool:
         if any("cleverbrands" in teil.lower() and not teil.startswith(".") for teil in teile):
             return True
         konten = _firmenkonten()
+        start = ordner
         for _ in range(40):
             if unter_heim and ordner == heim:
-                break
+                # Der Benutzerordner zählt nur für sich selbst (wer dort /wiki-setup ausgeführt hat), nie für Ordner darunter.
+                return ordner == start and any(_hat_abschnitt(os.path.join(heim, name)) for name in REGELDATEIEN[:3])
             if any(_hat_abschnitt(os.path.join(ordner, name)) for name in REGELDATEIEN):
                 return True
             if _git_konten(ordner) & konten:
