@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.23.0 (21.12.2026)
+
+- Das Journal unterstützt einen Überblick, Kurzlisten, Suche, Projektfilter und längere Zeiträume. Mit der Seitenmarke lässt sich die nächste Seite abrufen, mit J-Nummern der vollständige Eintrag samt Beleg. Bestehende Aufrufe behalten ihr Ausgabeformat.
+- Nach dem Eintragen braucht der Client eine Antwort mit J-Nummer, bevor er Erfolg meldet.
+
 ## 0.22.0 (19.12.2026)
 
 - Der Kontext-Hook arbeitet nur noch in CleverBrands-Ordnern. Er sendet und zeigt etwas, wenn der Abschnitt „CleverBrands-Wiki“ in einer Regeldatei gilt: `CLAUDE.md`, `AGENTS.md`, `CLAUDE.local.md` oder `.claude/CLAUDE.md` im Arbeitsordner oder einem Ordner darüber, oder `CLAUDE.md` im Claude-Profil. Das sind die Stellen, die `/wiki-setup` anlegt. Überall sonst geht keine Eingabe an die Firmensuche, und Kasse, Bruno-Regel und `/offen`-Erinnerung bleiben aus.

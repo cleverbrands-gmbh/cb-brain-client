@@ -69,8 +69,10 @@ Ware:     cbtool.py bestellungen [--status offen|alle] [--suche <text>] [--limit
                                    --ausfuehren starten, nur nach Ja. Hilfe: --help
           cbtool.py einsendung-stand <id>  Stand, Prüfliste und Klärung eines Auftrags
 
-Journal:  cbtool.py journal [--seit 2d|12h|YYYY-MM-DD] [--von <name>] [--art <art>|fakten]
-                          [--ref PO-032|CB-123|IN-…|J-12] [--bereich <b>] [--limit <n>]
+Journal:  cbtool.py journal [--form lage|kurz|voll] [--seit 2d|12h|YYYY-MM-DD|alles] [--von <name>]
+                          [--ref PO-032|--projekt P-1|--suche <text>] [--art <art>|fakten]
+                          [--bereich <b>] [--limit 1…200] [--mit-aufgaben]
+          cbtool.py journal --weiter <Seitenmarke> | --nr J-123[,J-124]
           cbtool.py journal-neu --art ereignis|entscheidung|zusage|uebergabe --text <satz> --beleg <satz>
                           [--ref <nummer>] [--ref-art mail|sonstiges|…] [--faellig YYYY-MM-DD]
                           [--bereich supply_chain|sales|finanzen|team|allgemein|privat] [--passiert YYYY-MM-DDTHH:MM]
@@ -2136,7 +2138,7 @@ WARE = {
 
 JOURNAL = "/api/brain-read/journal"
 JOURNAL_ARTEN = ("ereignis", "entscheidung", "zusage", "uebergabe")  # freigabe schreibt nur eine Tür, nie der Befehl
-JOURNAL_LESE_ARTEN = JOURNAL_ARTEN + ("freigabe", "fakten", "station", "termin", "bewegung", "bestellung", "einsendung", "angebot", "feedback")
+JOURNAL_LESE_ARTEN = JOURNAL_ARTEN + ("freigabe", "fakten", "station", "termin", "bewegung", "abholung", "bestellung", "einsendung", "angebot", "feedback")
 JOURNAL_BEREICHE = ("supply_chain", "sales", "finanzen", "team", "allgemein", "privat")  # wie im Tool (konto-rechte.ts)
 JOURNAL_REF_ARTEN = ("bestellung", "aufgabe", "einsendung", "sendung", "mail", "journal", "sonstiges")
 JOURNAL_TEXT_MIN, JOURNAL_TEXT_MAX = 10, 1000
@@ -2150,23 +2152,27 @@ def _zeit_kurz(wert: str | None) -> str:
     return f"{m.group(1)}{m.group(2) or ''}" if m else t
 
 
-def _journal_zeile(e: dict) -> str:
+def _journal_zeile(e: dict, detail: bool = False) -> str:
     """J-1234 · 29.10. 14:12 · Silver · uebergabe · Text · CB-460 · (Beleg) — Fakten ohne Nummer, mit ihrer Quelle als Art."""
     teile = [e["nr"]] if e.get("nr") else []
-    teile.append(_zeit_kurz(e.get("passiertAm")))
+    teile.append((_zeitpunkt(e.get("passiertAm")) or "?") if detail else _zeit_kurz(e.get("passiertAm")))
     teile.append(e.get("von") or "?")
     art = e.get("art") or "?"
     if e.get("faelligAm"):
-        art += f" bis {_datum_text(e['faelligAm'])}"
+        art += f" bis {_datum_text(e['faelligAm'], voll=detail)}"
     teile.append(art)
+    if detail and e.get("bereich"):
+        teile.append(e["bereich"])
     teile.append(e.get("text") or "")
-    if e.get("art") == "uebergabe" and e.get("ref"):
+    if (detail or e.get("art") == "uebergabe") and e.get("ref"):
         teile.append(e["ref"])
     zeile = " · ".join(teile)
-    if e.get("beleg") and e.get("quelle") == "journal" and e.get("kanal") != "trigger":
+    if e.get("beleg") and (detail or (e.get("quelle") == "journal" and e.get("kanal") != "trigger")):
         zeile += f" · ({e['beleg']})"
     elif e.get("beleg") and e.get("kanal") == "schluessel":
         zeile += f" · (Beleg: {e['beleg']})"
+    if detail and e.get("link"):
+        zeile += f" · {e['link']}"
     return zeile
 
 
@@ -2180,13 +2186,38 @@ def _journal_call(pfad: str, body=None, method: str = "POST") -> dict:
         raise
 
 
-def cmd_journal(args: list[str]) -> None:
-    """Journal lesen (GET /journal). Reine Historie; Offenes steht in den Aufgaben (aufgaben)."""
+def _journal_abfrage(args: list[str]) -> tuple[str, bool]:
+    """Pfad und ausführliche Ausgabe. Bisherige Aufrufe behalten ihr Zeilenformat."""
+    nr = _wert(args, "--nr")
+    if nr is not None:
+        _rest_leer(args)
+        if not re.fullmatch(r"J-[1-9][0-9]{0,11}(,J-[1-9][0-9]{0,11}){0,19}", nr, re.I):
+            _falsch("--nr erwartet eine bis 20 Journal-Nummern (J-123,J-124).")
+        return JOURNAL + "/" + nr.upper(), True
+    weiter = _wert(args, "--weiter")
+    if weiter is not None:
+        _rest_leer(args)
+        if not re.fullmatch(r"[a-zA-Z0-9_-]{1,8192}", weiter):
+            _falsch("--weiter erwartet eine unveränderte Seitenmarke.")
+        return JOURNAL + "?" + urllib.parse.urlencode({"weiter": weiter}), True
     q = {}
-    for opt, feld in (("--seit", "seit"), ("--von", "von"), ("--ref", "ref"), ("--limit", "limit")):
-        w = _wert(args, opt)
+    for feld in ("seit", "von", "ref", "limit", "suche", "projekt"):
+        w = _wert(args, "--" + feld)
         if w is not None:
+            if not w.strip():
+                _falsch(f"--{feld} braucht einen Wert.")
             q[feld] = w.strip()
+    if sum(feld in q for feld in ("suche", "ref", "projekt")) > 1:
+        _falsch("Nur eines von --suche, --ref oder --projekt angeben.")
+    if "suche" in q and not 2 <= len(q["suche"]) <= 100:
+        _falsch("--suche erwartet 2 bis 100 Zeichen.")
+    if len(q.get("projekt", "")) > 100:
+        _falsch("--projekt erwartet eine Nummer oder einen Namen bis 100 Zeichen.")
+    form = _wahl(_wert(args, "--form"), "--form", ("lage", "kurz", "voll"))
+    if form:
+        q["form"] = form
+    if _schalter(args, "--mit-aufgaben"):
+        q["mit_aufgaben"] = "1"
     art = _wahl(_wert(args, "--art"), "--art", JOURNAL_LESE_ARTEN)
     if art:
         q["art"] = art
@@ -2196,17 +2227,48 @@ def cmd_journal(args: list[str]) -> None:
     _rest_leer(args)
     if "limit" in q:
         _zahl(q["limit"], "--limit", 1, 200)
-    if "seit" in q and not re.match(r"^(\d{1,4}[dhDH]|\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2})?(Z|[+-]\d{2}:\d{2})?)?)$", q["seit"]):
-        _falsch(f"--seit erwartet 2d, 12h, YYYY-MM-DD oder YYYY-MM-DDTHH:MM[:SS][Z|+01:00], nicht „{q['seit']}“.")
-    pfad = JOURNAL + ("?" + urllib.parse.urlencode(q) if q else "")
+    if "seit" in q and not re.match(r"^(alles|\d{1,4}[dhDH]|\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2})?(Z|[+-]\d{2}:\d{2})?)?)$", q["seit"]):
+        _falsch(f"--seit erwartet 2d, 12h, YYYY-MM-DD, einen Zeitpunkt oder alles, nicht „{q['seit']}“.")
+    detail = bool({"form", "suche", "projekt", "mit_aufgaben"} & q.keys()) or q.get("seit") == "alles"
+    return JOURNAL + ("?" + urllib.parse.urlencode(q) if q else ""), detail
+
+
+def _journal_kurz(e: dict) -> str:
+    # Die Kurzform kommt bereits in Berliner Ortszeit, ohne UTC-Offset.
+    teile = [e.get("nr"), e["am"].replace("T", " "), e.get("von"), e["art"], e.get("ref"), e["text"]]
+    if e.get("faellig"):
+        teile.append("fällig " + e["faellig"])
+    if e.get("mehr"):
+        teile.append("gekürzt")
+    return " · ".join(t for t in teile if t)
+
+
+def cmd_journal(args: list[str]) -> None:
+    """Ein Abruf pro Aufruf. Die Seitenmarke enthält bereits alle Filter."""
+    pfad, detail = _journal_abfrage(args)
     res = _journal_call(pfad, method="GET")
-    eintraege = res.get("eintraege") or []
-    seit = (res.get("stand") or {}).get("seit")
-    print(f"Journal seit {_zeit_kurz(seit)}: {len(eintraege)} Einträge" if seit else f"Journal: {len(eintraege)} Einträge")
-    for e in eintraege:
-        print(_journal_zeile(e))
+    if isinstance(res.get("zeilen"), list):
+        for satz in res.get("lage", []):
+            print(satz)
+        if not res["zeilen"] and not res.get("lage"):
+            print("Keine Journal-Einträge gefunden.")
+        for e in res["zeilen"]:
+            print(_journal_kurz(e))
+    elif isinstance(res.get("eintraege"), list):
+        eintraege = res["eintraege"]
+        seit = (res.get("stand") or {}).get("seit")
+        ab = _zeitpunkt(seit) if detail else _zeit_kurz(seit)
+        print(f"Journal seit {ab}: {len(eintraege)} Einträge" if seit else f"Journal: {len(eintraege)} Einträge")
+        for e in eintraege:
+            print(_journal_zeile(e, detail))
+        if res.get("fehlen"):
+            print("Nicht verfügbar: " + ", ".join(res["fehlen"]))
+    else:
+        raise SystemExit("Unvollständige Antwort des Journals.")
     if res.get("hinweis"):
         print(res["hinweis"])
+    if res.get("weiter"):
+        print(f"Weitere Einträge mit --weiter {res['weiter']}")
 
 
 def cmd_journal_neu(args: list[str]) -> None:
@@ -2250,13 +2312,20 @@ def cmd_journal_neu(args: list[str]) -> None:
             body[feld] = wert
     # Schlüssel aus dem Inhalt und dem Berliner Tag: derselbe Befehl am selben Tag ist dieselbe Zeile.
     body["idempotenz_schluessel"] = schluessel or _idempotenz({"tuer": "journal", "tag": _heute_berlin(), **body})
+    unklar = "Keine Bestätigung erhalten. Vor erneutem Eintragen das Journal prüfen."
     try:
         res = _journal_call(JOURNAL, body)
+    except (OSError, http.client.HTTPException, ValueError):
+        raise SystemExit(unklar)
     except SystemExit as e:
         if str(e.code) == JOURNAL_FEHLT:
             raise
+        if str(e.code).startswith("Tool nicht erreichbar") or getattr(e, "status", None) in (500, 502, 504):
+            raise SystemExit(f"{unklar} {e.code}")
         raise SystemExit(f"Nicht eingetragen: {e.code}")
-    e = res.get("eintrag") or {}
+    e = res.get("eintrag") if isinstance(res, dict) else None
+    if not isinstance(e, dict) or not e.get("nr"):
+        raise SystemExit(unklar)
     print(("Schon eingetragen (gleicher Befehl): " if res.get("wiederholt") else "Eingetragen: ") + _journal_zeile(e))
     if e.get("link") and e.get("quelle") == "journal":
         print(f"Link (Journal-Seite folgt): {e['link']}")
