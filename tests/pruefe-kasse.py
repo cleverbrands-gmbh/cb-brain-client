@@ -366,7 +366,7 @@ pruefe("Hook nach Zeitumstellung (Mo 26.10. 12:14 MEZ): gezeigt", out.startswith
 
 # ---------------------------------------------------------------- Zeitbudget (hooks.json: 6 s)
 
-# Schlimmster Fall: Kasse und Suche laufen beide bis zu ihrem Zeitlimit. Die Suche bekommt nur den Rest des Budgets.
+# Schlimmster Fall: Kasse und Suche laufen beide bis zu ihrem Zeitlimit. Die Aufrufe müssen zeitlich überlappen.
 def langsam(req, timeout=None):
     anfragen.append({"url": req.full_url, "timeout": timeout})
     time.sleep(timeout)
@@ -387,8 +387,10 @@ finally:
     sys.stdin, sys.stdout = alt_in, alt_out
 dauer = time.time() - t0
 cb.urllib.request.urlopen = falsches_urlopen
-pruefe(f"Budget: Kasse 1,5 s + Suche mit Rest, zusammen {dauer:.2f} s < 5,6 s", dauer < 5.6 and len(anfragen) == 2)
-pruefe(f"Budget: Suche bekam {anfragen[1]['timeout']:.2f} s statt 4 s", anfragen[1]["timeout"] < 4.0 and abs(anfragen[0]["timeout"] + anfragen[1]["timeout"] - bc.BUDGET) < 0.2)
+timeouts = {a["url"].rsplit("/", 1)[-1]: a["timeout"] for a in anfragen}
+pruefe("Budget: Zeitlimits je Endpunkt unabhängig von der Startreihenfolge",
+       len(anfragen) == 2 and timeouts == {"search": bc.TIMEOUT, "kasse": bc.KASSE_TIMEOUT})
+pruefe(f"Budget: beide Aufrufe parallel in {dauer:.2f} s", bc.TIMEOUT <= dauer < bc.TIMEOUT + 1.0)
 
 # Echter Prozess mit /usr/bin/python3: Start, Stempel, abgewiesene Verbindung (127.0.0.1:9), Exit 0 ohne stderr.
 stempel_weg()

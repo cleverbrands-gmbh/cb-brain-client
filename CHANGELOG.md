@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.23.1 (21.12.2026)
+
+- Eine fällige Kassenabfrage läuft parallel zur Wiki-Suche. Bei einem Ausfall der Suche erscheinen die Hinweise zu `/erledigt` und `/offen` weiterhin einmal je Sitzung.
+
 ## 0.23.0 (21.12.2026)
 
 - Das Journal unterstützt einen Überblick, Kurzlisten, Suche, Projektfilter und längere Zeiträume. Mit der Seitenmarke lässt sich die nächste Seite abrufen, mit J-Nummern der vollständige Eintrag samt Beleg. Bestehende Aufrufe behalten ihr Ausgabeformat.

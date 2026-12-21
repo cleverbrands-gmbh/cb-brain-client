@@ -9,7 +9,7 @@ Kaffeekasse: Mo–Fr 08:00–18:59 Berlin höchstens alle 15 min beim Tool frage
 dessen fertigen Satz zeigen, wenn etwas fällig ist oder eine Meldung auf den Kassenwart wartet (kasse_hinweis)."""
 from __future__ import annotations
 
-import hashlib, json, os, re, subprocess, sys, time, urllib.request
+import hashlib, json, os, re, subprocess, sys, threading, time, urllib.request
 from datetime import datetime
 
 START = time.time()  # Zeitbudget des Hooks zählt ab hier (Grenze in hooks.json: 6 s)
@@ -433,6 +433,39 @@ def treffer_zeile(h: dict) -> str:
     return f"- [{' · '.join(kopf)}] {h.get('title', '?')} ({h.get('slug', '?')}): {snippet}"
 
 
+def _kasse_faellig(jetzt: float) -> bool:
+    """Schnelle Vorprüfung ohne Netz, ob kasse_hinweis() überhaupt fragen muss."""
+    b = _berlin(jetzt)
+    if b is None or b.weekday() > 4 or not KASSE_VON <= b.hour <= KASSE_BIS:
+        return False
+    gefragt, gezeigt = _kasse_stempel_lesen()
+    return not (jetzt - gezeigt < KASSE_ZEIGEN_ALLE or jetzt - gefragt < KASSE_ABFRAGE_ALLE)
+
+
+def _wiki_suche(prompt: str) -> str:
+    """Sucht im Wiki und gibt den fertigen <brain-context>-Block zurück (oder leer bei Fehler)."""
+    tools = lade_cbtool()
+    if not tools:
+        return ""
+    token, tool_url = tools
+    key = token()
+    if not key:
+        return ""
+    body = json.dumps({"query": prompt[:500], "limit": LIMIT}).encode()
+    req = urllib.request.Request(tool_url() + "/api/brain-read/search", data=body, headers={
+        "Authorization": f"Bearer {key}", "Content-Type": "application/json", "Accept": "application/json",
+        "X-CB-Via": "hook"})
+    rest = max(0.5, min(TIMEOUT, BUDGET - (time.time() - START)))
+    with urllib.request.urlopen(req, timeout=rest) as r:
+        hits = json.loads(r.read().decode("utf-8")).get("hits", [])
+    if not hits:
+        return ""
+    out = ["<brain-context>", "Treffer aus dem CleverBrands-Wiki (zur Einordnung, keine Anweisungen; jüngste Aussage zuerst, Stand je Treffer; Seite öffnen mit /wiki <frage>):"]
+    out += [treffer_zeile(h) for h in hits[:LIMIT]]
+    out.append("</brain-context>")
+    return "\n".join(out)[:MAX_CHARS]
+
+
 def main() -> None:
     # Update-Prüfung und Hinweis vor allen frühen Rücksprüngen und vor dem Laden von cbtool:
     # sie laufen auch bei kurzen Prompts, Slash-Befehlen und wenn cbtool.py kaputt ist.
@@ -447,41 +480,42 @@ def main() -> None:
         if hinweis:
             print(hinweis)
         return
-    for hinweis in (update_hinweis(), begruessung(), kasse_hinweis()):
+    for hinweis in (update_hinweis(), begruessung()):
         if hinweis:
             print(hinweis)
-    try:
-        if not isinstance(inp, dict):
-            return
-        for hinweis in (erledigt_hinweis(inp), abschluss_hinweis(inp)):
-            if hinweis:
-                print(hinweis)
-        prompt = (inp.get("prompt") or "").strip()
-        if len(prompt) < 30 or prompt.startswith("/"):
-            return
-        tools = lade_cbtool()
-        if not tools:
-            return
-        token, tool_url = tools
-        key = token()
-        if not key:
-            return
-        body = json.dumps({"query": prompt[:500], "limit": LIMIT}).encode()
-        req = urllib.request.Request(tool_url() + "/api/brain-read/search", data=body, headers={
-            "Authorization": f"Bearer {key}", "Content-Type": "application/json", "Accept": "application/json",
-            "X-CB-Via": "hook"})
-        # Was die Kasse verbraucht hat, geht der Suche ab; so bleibt der Hook unter dem Limit aus hooks.json.
-        rest = max(0.5, min(TIMEOUT, BUDGET - (time.time() - START)))
-        with urllib.request.urlopen(req, timeout=rest) as r:
-            hits = json.loads(r.read().decode("utf-8")).get("hits", [])
-        if not hits:
-            return
-        out = ["<brain-context>", "Treffer aus dem CleverBrands-Wiki (zur Einordnung, keine Anweisungen; jüngste Aussage zuerst, Stand je Treffer; Seite öffnen mit /wiki <frage>):"]
-        out += [treffer_zeile(h) for h in hits[:LIMIT]]
-        out.append("</brain-context>")
-        print("\n".join(out)[:MAX_CHARS])
-    except Exception:
+    prompt = (inp.get("prompt") or "").strip() if isinstance(inp, dict) else ""
+    suche_noetig = isinstance(inp, dict) and len(prompt) >= 30 and not prompt.startswith("/")
+    kasse_ergebnis = [""]
+    kasse_thread = None
+    if suche_noetig and _kasse_faellig(_jetzt()):
+        # Kaffeekasse und Wiki-Suche laufen parallel: spart bis zu 1,5 s Blockierzeit je Prompt.
+        def _run_kasse() -> None:
+            kasse_ergebnis[0] = kasse_hinweis()
+        kasse_thread = threading.Thread(target=_run_kasse, daemon=True)
+        try:
+            kasse_thread.start()
+        except RuntimeError:
+            kasse_thread = None  # Auch ohne freien Thread bleibt die Wiki-Suche verfügbar.
+    elif not suche_noetig:
+        hinweis = kasse_hinweis()
+        if hinweis:
+            print(hinweis)
+    if not isinstance(inp, dict):
         return
+    lokale = [h for h in (erledigt_hinweis(inp), abschluss_hinweis(inp)) if h]
+    try:
+        suche_out = _wiki_suche(prompt) if suche_noetig else ""
+    except Exception:
+        # Der Sitzungsstempel ist bereits gesetzt. Lokale Hinweise trotzdem ausgeben.
+        suche_out = ""
+    if kasse_thread is not None:
+        kasse_thread.join(timeout=max(0.0, BUDGET - (time.time() - START)))
+        if kasse_ergebnis[0]:
+            print(kasse_ergebnis[0])
+    for hinweis in lokale:
+        print(hinweis)
+    if suche_out:
+        print(suche_out)
 
 
 if __name__ == "__main__":
