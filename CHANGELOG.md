@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.24.0 (21.12.2026)
+
+- CB Home kann abgeschlossene Geschäftsvorgänge mit `journal-auto` dokumentieren. Eine lokale Warteschlange schützt vor parallelen Doppelmeldungen und unklaren Antworten. `journal-sync` sendet fällige Einträge desselben Zugangs nach.
+- Die Automatik startet nur durch den gezielten Befehl. Die bisherigen Leseaufrufe und die manuelle Eingabe über `journal-neu` bleiben unverändert.
+
 ## 0.23.1 (21.12.2026)
 
 - Eine fällige Kassenabfrage läuft parallel zur Wiki-Suche. Bei einem Ausfall der Suche erscheinen die Hinweise zu `/erledigt` und `/offen` weiterhin einmal je Sitzung.
