@@ -11,11 +11,17 @@ Aufruf immer `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/cbtool.py" <befehl>`. Das J
 
 | Frage | Befehl |
 |---|---|
-| Was ist seit gestern / seit Montag passiert? | `journal --seit 1d` bzw. `--seit 2026-10-26` (Standard 2d, höchstens 30 Tage) |
+| Überblick über die letzten beiden Tage | `journal --form lage` |
+| Was ist seit Montag passiert? | `journal --form kurz --seit 2026-10-26` |
+| Entscheidungen zur Verpackung über die ganze Historie | `journal --form kurz --suche Verpackung --art entscheidung --seit alles` |
+| Ereignisse zu einem Projekt | `journal --form kurz --projekt P-6` |
+| Vollständiger Text und Beleg | `journal --nr J-123,J-124` (bis 20 Nummern) |
 | Was hat Silver gemacht? | `journal --von Silver` |
 | Was ist offen für mich? | nicht hier: `aufgaben` (offene, auch „Mac:“) und `aufgaben --status wartet` (Nachfassen) |
 | Alles zu einer Bestellung, Aufgabe, Einsendung | `journal --ref PO-032` (30 Tage, Anfang der Nummer reicht) |
 | Nur Fakten aus dem Tool | `journal --art fakten` |
+
+Standard sind die letzten zwei Tage nach Erfassung, mit `--ref` oder `--projekt` 30 Tage. Nur eines von `--ref`, `--projekt` und `--suche` (2 bis 100 Zeichen). In Übersicht und Kurzliste lassen sich administrative Änderungen mit `--mit-aufgaben` einblenden. Bei einer Akte und mit `--form voll` sind sie schon dabei. Pro Abruf höchstens 200 Zeilen. Nur bei Bedarf mit `journal --weiter <Marke>` ohne weitere Optionen fortsetzen. Die Marke enthält Suchdaten und bleibt im Werkzeug. Gekürzte Treffer vor einem wörtlichen Zitat mit `--nr` nachladen.
 
 Antworten kurz: was passiert ist, wer, worauf bezogen. J-Nummern, CB- und PO-Nummern wörtlich.
 
