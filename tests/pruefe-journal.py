@@ -96,7 +96,31 @@ pruefe("Parameter wörtlich durchgereicht (art klein)", query(a) == {"seit": "12
 for seit in ("2026-10-29T17:52:29Z", "2026-10-29T17:52", "2026-10-29T17:52:29+01:00", "2026-10-29"):
     code, out, a = lauf("journal", ["--seit", seit])
     pruefe(f"--seit {seit} angenommen (uebergabe.py schickt Zeitpunkte mit Z)", code == 0 and a is not None and query(a) == {"seit": seit})
-antwort["json"] = {"eintraege": [UEB], "stand": {"abgerufen": "2026-10-29T09:00:00Z", "seit": None}}
+antwort["json"] = {"lage": ["Drei Ereignisse.", "Eine Zusage."], "zeilen": []}
+code, out, a = lauf("journal", ["--form", "lage", "--projekt", "P-8", "--mit-aufgaben"])
+pruefe("Lage ohne leere Liste", code == 0 and query(a) == {"form": "lage", "projekt": "P-8", "mit_aufgaben": "1"}
+       and out.strip() == "Drei Ereignisse.\nEine Zusage.")
+kurz = {"nr": "J-6", "am": "2026-10-29T13:12", "von": "Pia", "art": "zusage", "ref": "PO-040",
+        "text": "Restmenge…", "mehr": True, "faellig": "2026-11-03"}
+antwort["json"] = {"zeilen": [kurz], "weiter": "abc_d-0", "hinweis": "Ohne Verwaltung."}
+code, out, a = lauf("journal", ["--form", "kurz", "--suche", "Öl & Tee", "--seit", "alles", "--limit", "1"])
+pruefe("Kurzsuche, Ortszeit, Frist, Hinweis, Marke und kein Vorladen", code == 0 and len(anfragen) == 1
+       and query(a) == {"form": "kurz", "suche": "Öl & Tee", "seit": "alles", "limit": "1"}
+       and all(w in out for w in ("J-6", "2026-10-29 13:12", "PO-040", "Restmenge…", "gekürzt", "2026-11-03", "Ohne Verwaltung.", "--weiter abc_d-0")))
+antwort["json"] = {"zeilen": [{**kurz, "nr": None, "mehr": False, "art": "abholung"}]}
+code, out, a = lauf("journal", ["--weiter", "abc_d-0"])
+pruefe("Folgeabruf ohne Filter, letzte Seite mit Fakt", code == 0 and query(a) == {"weiter": "abc_d-0"}
+       and "abholung" in out and "gekürzt" not in out and "--weiter" not in out)
+antwort["json"] = {"eintraege": [UEB], "fehlen": ["J-99"]}
+code, out, a = lauf("journal", ["--nr", "j-1234,J-99"])
+pruefe("Details mit Jahr, Bezug, Beleg und fehlender Nummer", code == 0 and a["url"].endswith("/journal/J-1234,J-99")
+       and all(w in out for w in ("29.10.2026 14:12", "CB-460", BELEG, "Nicht verfügbar: J-99")))
+antwort["json"] = {"eintraege": [UEB], "stand": {"abgerufen": "2026-10-29T09:00:00Z", "seit": None}, "weiter": "abc"}
+code, out, a = lauf("journal", ["--form", "voll", "--ref", "CB-460"])
+pruefe("Vollform mit Folgeseite", code == 0 and query(a) == {"form": "voll", "ref": "CB-460"} and "--weiter abc" in out)
+antwort["json"] = {}
+code, out, a = lauf("journal", ["--form", "kurz"])
+pruefe("Fehlende Liste ist kein leeres Journal", code != 0 and "Unvollständige" in out)
 for name, args, text in [
     ("--seit falsch", ["--seit", "gestern"], "--seit erwartet"),
     ("--seit Zone falsch", ["--seit", "2026-10-29T17:52:29CET"], "--seit erwartet"),
@@ -105,7 +129,16 @@ for name, args, text in [
     ("--limit 0", ["--limit", "0"], "--limit erwartet"),
     ("--quittieren gibt es nicht", ["--quittieren", "J-12"], "Unbekannt"),
     ("--offen-fuer gibt es nicht", ["--offen-fuer", "ich"], "Unbekannt"),
-    ("unbekannte Option", ["--suche", "x"], "Unbekannt"),
+    ("--suche zu kurz", ["--suche", "x"], "2 bis 100"),
+    ("--suche zu lang", ["--suche", "x" * 101], "2 bis 100"),
+    ("widersprüchliche Filter", ["--suche", "Tee", "--ref", "CB-1"], "Nur eines"),
+    ("--form unbekannt", ["--form", "ganz"], "--form erwartet"),
+    ("--weiter mit Filter", ["--weiter", "abc", "--form", "lage"], "Unbekannt"),
+    ("--weiter ungültig", ["--weiter", "abc&x=1"], "Seitenmarke"),
+    ("--nr und --weiter", ["--nr", "J-1", "--weiter", "abc"], "Unbekannt"),
+    ("--nr ungültig", ["--nr", "J-1/../ping"], "Journal-Nummern"),
+    ("--nr zu viele", ["--nr", ",".join(["J-1"] * 21)], "Journal-Nummern"),
+    ("unbekannte Option", ["--anderes", "x"], "Unbekannt"),
 ]:
     code, out, a = lauf("journal", args)
     pruefe(f"lesen {name}: Exit 2, keine Anfrage, Hilfe Journal", code == 2 and a is None and text in out and "Journal:" in out)
@@ -158,6 +191,13 @@ for name, args, text in [
 ]:
     code, out, a = lauf("journal-neu", args)
     pruefe(f"schreiben {name}: Exit 2, keine Anfrage", code == 2 and a is None and text in out)
+
+antwort.update(status=200, json={})
+code, out, a = lauf("journal-neu", NEU)
+pruefe("Leere Antwort bestätigt keinen Eintrag", code != 0 and "Keine Bestätigung" in out)
+antwort.update(status=504, json={"error": "Zeitüberschreitung"})
+code, out, a = lauf("journal-neu", NEU)
+pruefe("Zeitüberschreitung bleibt unklar, keine Wiederholung", code != 0 and len(anfragen) == 1 and "Keine Bestätigung" in out)
 
 # Antworten des Tools: Text unverändert; vor dem Live-Gang ein klarer Satz.
 for status, text in [
