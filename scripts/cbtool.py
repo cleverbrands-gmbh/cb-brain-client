@@ -73,6 +73,9 @@ Journal:  cbtool.py journal [--form lage|kurz|voll] [--seit 2d|12h|YYYY-MM-DD|al
                           [--ref PO-032|--projekt P-1|--suche <text>] [--art <art>|fakten]
                           [--bereich <b>] [--limit 1…200] [--mit-aufgaben]
           cbtool.py journal --weiter <Seitenmarke> | --nr J-123[,J-124]
+          cbtool.py journal-auto --art <art> --bereich <b> --text <satz> --beleg <satz>
+                          [--quelle <Vorgangs-ID>] [--ref <nummer>] [--faellig YYYY-MM-DD]
+          cbtool.py journal-sync   Fällige Einträge dieses Zugangs erneut zustellen
           cbtool.py journal-neu --art ereignis|entscheidung|zusage|uebergabe --text <satz> --beleg <satz>
                           [--ref <nummer>] [--ref-art mail|sonstiges|…] [--faellig YYYY-MM-DD]
                           [--bereich supply_chain|sales|finanzen|team|allgemein|privat] [--passiert YYYY-MM-DDTHH:MM]
@@ -2271,8 +2274,9 @@ def cmd_journal(args: list[str]) -> None:
         print(f"Weitere Einträge mit --weiter {res['weiter']}")
 
 
-def cmd_journal_neu(args: list[str]) -> None:
-    """Eine Zeile ins Journal (POST /journal). Kein Vorschau-Schritt: eine Journal-Zeile bucht nichts."""
+def _journal_body(args: list[str], automatisch: bool = False) -> dict:
+    """Gleiche Feldprüfung für manuelle und automatisch dokumentierte Vorgänge."""
+    quelle = _wert(args, "--quelle") if automatisch else None
     art = _wert(args, "--art")
     text_roh = _wert(args, "--text")
     beleg_roh = _wert(args, "--beleg")
@@ -2306,12 +2310,29 @@ def cmd_journal_neu(args: list[str]) -> None:
         _falsch("--ref-art geht nur zusammen mit --ref.")
     if schluessel is not None and not re.match(r"^[A-Za-z0-9._:-]{8,100}$", schluessel):
         _falsch("--schluessel: 8 bis 100 Zeichen aus Buchstaben, Ziffern, Punkt, Unterstrich, Doppelpunkt, Bindestrich.")
+    if automatisch:
+        if not bereich or bereich == "privat" or any(v is not None for v in (ref_art, passiert, schluessel)):
+            _falsch("Automatisch nur mit Geschäftsbereich, ohne --ref-art, --passiert und --schluessel.")
+        if quelle is not None and not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._:-]{2,159}", quelle):
+            _falsch("--quelle braucht die stabile Vorgangs-ID ohne Leerzeichen.")
+        if art == "ereignis" and not quelle:
+            _falsch("Ein automatisches Ereignis braucht eine eindeutige --quelle.")
+        if any(re.search(r"cbw_|bearer\s|github_pat_|ghp_", v, re.I) for v in (text, beleg, ref or "", quelle or "")):
+            _falsch("Keine Zugangsdaten ins Journal übernehmen.")
+        if quelle:
+            schluessel = _idempotenz({"tuer": "journal-auto", "art": art, "quelle": quelle})
     body = {"art": art, "text": text, "beleg": beleg}
     for feld, wert in (("ref", ref and ref.strip()), ("ref_art", ref_art), ("faellig_am", faellig), ("bereich", bereich), ("passiert_am", passiert and passiert.strip())):
         if wert:
             body[feld] = wert
     # Schlüssel aus dem Inhalt und dem Berliner Tag: derselbe Befehl am selben Tag ist dieselbe Zeile.
     body["idempotenz_schluessel"] = schluessel or _idempotenz({"tuer": "journal", "tag": _heute_berlin(), **body})
+    return body
+
+
+def cmd_journal_neu(args: list[str]) -> None:
+    """Eine Zeile ins Journal (POST /journal). Kein Vorschau-Schritt: eine Journal-Zeile bucht nichts."""
+    body = _journal_body(args)
     unklar = "Keine Bestätigung erhalten. Vor erneutem Eintragen das Journal prüfen."
     try:
         res = _journal_call(JOURNAL, body)
@@ -2331,9 +2352,140 @@ def cmd_journal_neu(args: list[str]) -> None:
         print(f"Link (Journal-Seite folgt): {e['link']}")
 
 
+def _journal_ablage(key: str):
+    """Eine lokale Warteschlange je Zugang. Kein Schlüssel und keine Geschäftsdaten im Git-Ordner."""
+    import hashlib, sqlite3
+    ordner = os.path.join(HOME, "journal-versand")
+    os.makedirs(ordner, mode=0o700, exist_ok=True)
+    if os.path.islink(ordner) or os.stat(ordner).st_mode & 0o077:
+        raise SystemExit("Das lokale Journal-Verzeichnis muss privat sein (0700).")
+    name = hashlib.sha256(("journal-versand:" + key).encode()).hexdigest()
+    db = sqlite3.connect(os.path.join(ordner, name + ".sqlite3"), timeout=3)
+    db.execute("pragma secure_delete=on")
+    db.execute("""create table if not exists versand(
+        id text primary key, inhalt text not null, daten text, nr text, erstellt integer not null,
+        ab integer not null, versuche integer not null default 0)""")
+    db.execute("create index if not exists faellig on versand(ab) where daten is not null")
+    db.execute("create index if not exists erledigt on versand(erstellt) where daten is null")
+    return db
+
+
+def _journal_vormerken(db, body: dict) -> str:
+    """Vor dem Netzaufruf speichern. Auch parallele Aufrufe behalten die erste Ereigniszeit."""
+    jetzt = _jetzt()
+    zeit = int(jetzt.timestamp())
+    ident = body["idempotenz_schluessel"]
+    inhalt = _idempotenz(body)
+    with db:
+        db.execute("delete from versand where daten is null and erstellt < ?", (zeit - 14 * 86400,))
+        alt = db.execute("select inhalt from versand where id=?", (ident,)).fetchone()
+        if alt and alt[0] != inhalt:
+            raise SystemExit("Dieselbe Vorgangs-ID hat bereits einen anderen Inhalt. Journal prüfen.")
+        if not alt:
+            if db.execute("select count(*) from versand where daten is not null").fetchone()[0] >= 10000:
+                raise SystemExit("Journal-Warteschlange voll. Nichts vorgemerkt. Zugang und journal-sync prüfen.")
+            daten = dict(body, passiert_am=jetzt.isoformat(timespec="milliseconds"))
+            db.execute("insert into versand(id,inhalt,daten,erstellt,ab) values(?,?,?,?,?)",
+                       (ident, inhalt, json.dumps(daten, ensure_ascii=False), zeit, zeit))
+    return ident
+
+
+def _journal_naechster(db, bevorzugt: str | None):
+    """Kurze Reservierung ohne Datenbanksperre während des HTTP-Aufrufs. Nach Abbruch wieder fällig."""
+    zeit = int(_jetzt().timestamp())
+    with db:
+        db.execute("begin immediate")
+        row = None
+        if bevorzugt:
+            row = db.execute("select id,daten,versuche from versand where id=? and daten is not null and ab<=?",
+                             (bevorzugt, zeit)).fetchone()
+        if not row:
+            row = db.execute("select id,daten,versuche from versand where daten is not null and ab<=? order by ab limit 1",
+                             (zeit,)).fetchone()
+        if row:
+            db.execute("update versand set ab=?,versuche=versuche+1 where id=?", (zeit + 60, row[0]))
+        return row
+
+
+def _journal_zustellen(db, key: str, bevorzugt: str | None) -> bool:
+    # Am Arbeitsplatz bleibt die Laufzeit begrenzt. Kein Polling, kein Abruf der Historie.
+    ende = time.monotonic() + 6
+    for _ in range(5):
+        rest = ende - time.monotonic()
+        if rest < 0.5 or token() != key or tool_url() != DEFAULT_URL:
+            break
+        row = _journal_naechster(db, bevorzugt)
+        if not row:
+            break
+        ident, daten, versuche = row
+        nr, status = None, None
+        try:
+            res = call(JOURNAL, json.loads(daten), key=key, timeout=min(4, rest), plain_errors=True)
+            e = res.get("eintrag") if isinstance(res, dict) else None
+            if isinstance(e, dict) and re.fullmatch(r"J-[1-9][0-9]*", str(e.get("nr"))):
+                nr = e["nr"]
+        except SystemExit as exc:
+            status = getattr(exc, "status", None)
+        except (OSError, http.client.HTTPException, ValueError):
+            pass
+        with db:
+            if nr:
+                db.execute("update versand set nr=?,daten=null where id=?", (nr, ident))
+            elif status and 400 <= status < 500 and status not in (408, 425, 429):
+                # Endgültige Ablehnung: keine automatische Wiederholung oder Ablage von abgewiesenen Texten.
+                db.execute("delete from versand where id=? and versuche=? and daten is not null", (ident, versuche + 1))
+                print(f"Journal abgelehnt (HTTP {status}, Vorgang {ident[-10:]}). Bitte prüfen.", file=sys.stderr)
+                return False
+            else:
+                ab = int(_jetzt().timestamp()) + min(900, 10 * 2 ** min(versuche, 7))
+                db.execute("update versand set ab=? where id=? and versuche=? and daten is not null",
+                           (ab, ident, versuche + 1))
+        if not nr:
+            break
+    return True
+
+
+def _journal_versand(body: dict | None) -> None:
+    import sqlite3
+    from contextlib import closing
+    key = token()
+    if not key or tool_url() != DEFAULT_URL:
+        raise SystemExit("Journal-Automatik braucht den persönlichen Zugang zum Firmen-Tool.")
+    try:
+        with closing(_journal_ablage(key)) as db:
+            ident = _journal_vormerken(db, body) if body else None
+            ok = _journal_zustellen(db, key, ident)
+            if ident:
+                row = db.execute("select nr from versand where id=?", (ident,)).fetchone()
+                if not row:
+                    raise SystemExit("Kein Journaleintrag bestätigt.")
+                if row[0]:
+                    print("Journal bestätigt: " + row[0])
+                else:
+                    raise SystemExit(f"Journal lokal vorgemerkt (Vorgang {ident[-10:]}). Noch keine Bestätigung. Nicht erneut anlegen.")
+            n = db.execute("select count(*) from versand where daten is not null").fetchone()[0]
+            if n or not ident:
+                print(f"Journal lokal ausstehend: {n}")
+            if not ok or (not ident and n):
+                raise SystemExit(1)
+    except (sqlite3.Error, OSError):
+        raise SystemExit("Lokaler Journalversand gestört. Speicherplatz und Zugriffsrechte prüfen.")
+
+
+def cmd_journal_auto(args: list[str]) -> None:
+    _journal_versand(_journal_body(args, automatisch=True))
+
+
+def cmd_journal_sync(args: list[str]) -> None:
+    _rest_leer(args)
+    _journal_versand(None)
+
+
 JOURNAL_BEFEHLE = {
     "journal": cmd_journal,
     "journal-neu": cmd_journal_neu,
+    "journal-auto": cmd_journal_auto,
+    "journal-sync": cmd_journal_sync,
 }
 
 
