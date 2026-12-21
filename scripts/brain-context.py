@@ -492,30 +492,30 @@ def main() -> None:
         def _run_kasse() -> None:
             kasse_ergebnis[0] = kasse_hinweis()
         kasse_thread = threading.Thread(target=_run_kasse, daemon=True)
-        kasse_thread.start()
+        try:
+            kasse_thread.start()
+        except RuntimeError:
+            kasse_thread = None  # Auch ohne freien Thread bleibt die Wiki-Suche verfügbar.
     elif not suche_noetig:
         hinweis = kasse_hinweis()
         if hinweis:
             print(hinweis)
-    try:
-        if not isinstance(inp, dict):
-            return
-        lokale = [h for h in (erledigt_hinweis(inp), abschluss_hinweis(inp)) if h]
-        suche_out = _wiki_suche(prompt) if suche_noetig else ""
-        if kasse_thread is not None:
-            kasse_thread.join(timeout=max(0.0, BUDGET - (time.time() - START)))
-            if kasse_ergebnis[0]:
-                print(kasse_ergebnis[0])
-        for hinweis in lokale:
-            print(hinweis)
-        if suche_out:
-            print(suche_out)
-    except Exception:
-        if kasse_thread is not None:
-            kasse_thread.join(timeout=max(0.0, BUDGET - (time.time() - START)))
-            if kasse_ergebnis[0]:
-                print(kasse_ergebnis[0])
+    if not isinstance(inp, dict):
         return
+    lokale = [h for h in (erledigt_hinweis(inp), abschluss_hinweis(inp)) if h]
+    try:
+        suche_out = _wiki_suche(prompt) if suche_noetig else ""
+    except Exception:
+        # Der Sitzungsstempel ist bereits gesetzt. Lokale Hinweise trotzdem ausgeben.
+        suche_out = ""
+    if kasse_thread is not None:
+        kasse_thread.join(timeout=max(0.0, BUDGET - (time.time() - START)))
+        if kasse_ergebnis[0]:
+            print(kasse_ergebnis[0])
+    for hinweis in lokale:
+        print(hinweis)
+    if suche_out:
+        print(suche_out)
 
 
 if __name__ == "__main__":
