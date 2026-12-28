@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.26.0 (28.12.2026)
+
+- Neuer Befehl `aktionen`: welche Deals, Coupons, Preisaktionen und Warenkorb-Aktionen bei Amazon laufen, geplant sind oder liefen. Mit `--artikel` sagt er je Tag, ob ein Artikel dabei war: ja, nein, nichts geplant oder unbekannt, mit Grund.
+- Das Tool gibt die Aktionen noch für kein Konto frei. Bis dahin antwortet der Befehl „noch nicht freigegeben“. Ohne Preisrecht fehlen Preise und Rabatte.
+
 ## 0.24.0 (21.12.2026)
 
 - CB Home kann abgeschlossene Geschäftsvorgänge mit `journal-auto` dokumentieren. Eine lokale Warteschlange schützt vor parallelen Doppelmeldungen und unklaren Antworten. `journal-sync` sendet fällige Einträge desselben Zugangs nach.
