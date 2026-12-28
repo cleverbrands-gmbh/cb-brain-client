@@ -2173,13 +2173,15 @@ def _eur(x, waehrung: str = "EUR") -> str:
     return f"{text} {'€' if waehrung == 'EUR' else waehrung}"
 
 
-KOSTEN_FELDER = (("quote", "Betrag"), ("quote_on", "Belegdatum"), ("quote_vat_rate", "Steuersatz"), ("due_on", "Zahltag"), ("quote_source", "Quelle"),
+KOSTEN_FELDER = (("quote", "Betrag"), ("quote_on", "Belegdatum"), ("quote_vat_rate", "Steuersatz"), ("due_on", "Zahltag"),
                  ("label", "Bezeichnung"), ("amount_net", "Netto"), ("vat_rate", "Steuersatz"), ("cycle", "Rhythmus"), ("first_due", "erster Tag"),
                  ("end_date", "Ende"), ("note", "Notiz"), ("geschaetzt", "geschätzt"), ("category_id", "Kategorie"))
 
 
 def _kosten_wert(feld: str, zeile: dict) -> str:
     x = zeile.get(feld)
+    if x is None and feld == "quote" and zeile.get("estimate") is not None:
+        return f"{_eur(zeile['estimate'])} (Schätzung)"
     if x is None:
         return "–"
     if feld == "quote":
@@ -2195,30 +2197,64 @@ def _kosten_wert(feld: str, zeile: dict) -> str:
     return "geändert" if feld == "category_id" else str(x)
 
 
+MONATE = ("Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember")
+
+
+def _kontostand_zeigen(k) -> None:
+    """Kontostand am Monatsende vorher › nachher: die ersten drei Monate mit Unterschied und der letzte."""
+    if not isinstance(k, dict):
+        return
+    monate = k.get("monate")
+    if not isinstance(monate, list) or not monate:
+        print(f"Kontostand: Wirkung gerade nicht zu berechnen ({k.get('grund') or 'ohne Grund'}).")
+        return
+    name = lambda m: f"{MONATE[int(m['monat'][5:7]) - 1]} {m['monat'][:4]}"
+    anders = [m for m in monate if abs(m["nachher"] - m["vorher"]) >= 0.005]
+    if not anders:
+        print(f"Kontostand: keine Änderung bis Ende {name(monate[-1])}.")
+        return
+    print("Kontostand am Monatsende, alle Gesellschaften, gerechnet wie auf der Cashflow-Seite:")
+    for m in anders[:3] + ([anders[-1]] if len(anders) > 3 else []):
+        d = m["nachher"] - m["vorher"]
+        print(f"   {name(m)}: {_eur(m['vorher'])} › {_eur(m['nachher'])} ({_eur(abs(d))} {'mehr' if d > 0 else 'weniger'})")
+
+
 def _kosten_zeigen(v: dict) -> None:
     for z in v.get("zeilen") or []:
         alt, setzen = z.get("alt") or {}, z.get("setzen") or {}
+        was = z.get("was") or z.get("titel")
         if z.get("aktion") == "unveraendert":
-            print(f"{z.get('zeile')}. {z.get('titel')}: steht schon so")
+            print(f"{z.get('zeile')}. {was}: steht schon so")
             continue
         if z.get("aktion") == "loeschen":
-            print(f"{z.get('zeile')}. {z.get('titel')}: wird wieder entfernt")
+            print(f"{z.get('zeile')}. {was}: wird wieder entfernt")
             continue
         neu = {**alt, **setzen}
-        teile = []
+        print(f"{z.get('zeile')}. {was}{': neu' if z.get('aktion') == 'neu' else ''}")
+        teile = 0
         for feld, name in KOSTEN_FELDER:
-            if feld not in setzen or (feld == "quote" and "quote" not in setzen):
+            if feld not in setzen:
                 continue
-            a, b = _kosten_wert(feld, alt), _kosten_wert(feld, neu)
-            if a != b or (feld == "category_id" and alt.get(feld) != neu.get(feld)):
-                teile.append(f"{name} {b}" if not alt else f"{name} {a} › {b}")
-        kopf = "neu: " if z.get("aktion") == "neu" else ""
-        zaehlt = f" · zählt {_eur(z['wirkung'])}" if z.get("wirkung") else ""
-        print(f"{z.get('zeile')}. {z.get('titel')}: {kopf}{', '.join(teile) or 'Einzelheiten geändert'}{zaehlt}")
+            if feld == "category_id":
+                if alt.get(feld) == neu.get(feld):
+                    continue
+                kat = z.get("kategorie") or {}
+                a, b = kat.get("alt") or "–", kat.get("neu") or "geändert"
+            else:
+                a, b = _kosten_wert(feld, alt), _kosten_wert(feld, neu)
+            if a == b:
+                continue
+            teile += 1
+            print(f"   {name}: {b}" if a == "–" else f"   {name}: {a} › {b}")
+        if not teile:
+            print("   nur Beleg oder Quelle geändert")
+        if z.get("beleg"):
+            print(f"   Beleg: {z['beleg']}")
         for h in z.get("hinweise") or []:
             print(f"   Hinweis: {h}")
+    _kontostand_zeigen(v.get("kontostand"))
     if v.get("art") == "aendern":
-        print(f"Zusammen {_eur(v.get('summe') or 0)} (Unterschiede, laufende Kosten aufs Jahr gerechnet).")
+        print(f"Für die Grenze von 15.000 € am Tag zählen {_eur(v.get('summe') or 0)} (Unterschiede, laufende Kosten aufs Jahr gerechnet).")
 
 
 def cmd_kosten(args: list[str]) -> None:

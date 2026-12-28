@@ -29,10 +29,14 @@ anfragen = []
 stand = {"stand": "vorschau"}
 status = {"code": 200, "error": ""}
 ZEILEN = [
-    {"zeile": 1, "aktion": "geaendert", "titel": "PO-T1 · Ware", "alt": {"quote": 7200, "quote_currency": "EUR", "due_on": "2027-01-11"}, "setzen": {"quote": 6960, "quote_currency": "EUR", "due_on": "2027-01-14"}, "wirkung": 240, "hinweise": ["Hier ist schon eine Zahlung zugeordnet."]},
+    {"zeile": 1, "aktion": "geaendert", "titel": "PO-T1 · Ware", "was": "Ware für PO-T1 (Kleber, Hersteller A)", "beleg": "Rechnung 1 vom 21.12.2026", "alt": {"quote": 7200, "quote_currency": "EUR", "due_on": "2027-01-11"}, "setzen": {"quote": 6960, "quote_currency": "EUR", "due_on": "2027-01-14"}, "wirkung": 240, "hinweise": ["Hier ist schon eine Zahlung zugeordnet."]},
     {"zeile": 2, "aktion": "neu", "titel": "Messestand", "alt": None, "setzen": {"amount_net": 1600, "vat_rate": 0, "cycle": "einmalig", "first_due": "2027-01-14", "end_date": None}, "wirkung": 1600, "hinweise": []},
     {"zeile": 3, "aktion": "unveraendert", "titel": "PO-T2 · Ware", "alt": {}, "setzen": {}, "wirkung": 0, "hinweise": []},
+    {"zeile": 4, "aktion": "geaendert", "titel": "PO-T3 · Zoll", "alt": {"quote": None, "estimate": "400", "due_on": None}, "setzen": {"quote": 450, "quote_currency": "EUR", "quote_source": "Zollbescheid"}, "wirkung": 50, "hinweise": []},
+    {"zeile": 5, "aktion": "geaendert", "titel": "Slack", "alt": {"category_id": "a", "note": "x"}, "setzen": {"category_id": "b"}, "kategorie": {"alt": "Sonstiges", "neu": "Software"}, "wirkung": 0, "hinweise": []},
 ]
+MONATE = [{"monat": m, "vorher": 1000.0, "nachher": 1000.0 + d} for m, d in (("2026-12", 0), ("2027-01", 240), ("2027-02", -10.5), ("2027-03", -20), ("2027-04", -30), ("2027-05", -40))]
+kontostand = {"wert": {"monate": MONATE}}
 
 
 class Antwort(io.BytesIO):
@@ -48,7 +52,7 @@ def falsch(req, timeout=None):
     anfragen.append((req.get_method(), req.full_url.split("/kosten", 1)[1], body, req.get_header("Authorization")))
     if status["code"] != 200:
         raise urllib.error.HTTPError(req.full_url, status["code"], "x", {}, io.BytesIO(json.dumps({"error": status["error"]}).encode()))
-    v = {"nr": "K-12", "art": "aendern", "stand": stand["stand"], "summe": 1840, "erstellt_am": "2026-12-28T13:00:00.123456+00:00", "zeilen": ZEILEN}
+    v = {"nr": "K-12", "art": "aendern", "stand": stand["stand"], "summe": 1840, "erstellt_am": "2026-12-28T13:00:00.123456+00:00", "zeilen": ZEILEN, "kontostand": kontostand["wert"]}
     if body and body.get("aktion") == "buchen":
         v["stand"] = "gebucht"
     if body and body.get("aktion") == "zurueck":
@@ -102,8 +106,18 @@ with open(KEY, "w") as fh:
     fh.write("cbw_claude")
 aus = lauf("kosten", "--datei", liste)
 pruefe("Vorschau: schickt die Liste mit dem Schlüssel von Claude", anfragen == [("POST", "", {"zeilen": [{"art": "kosten"}]}, "Bearer cbw_claude")], anfragen)
-for text in ("Vorschau K-12, nichts gebucht", "Betrag 7.200,00 € › 6.960,00 €", "Zahltag 11.01.2027 › 14.01.2027", "zählt 240,00 €", "Hinweis: Hier ist schon", "neu: Netto 1.600,00 €", "steht schon so", "Zusammen 1.840,00 €", "Ja K-12"):
+for text in ("Vorschau K-12, nichts gebucht", "1. Ware für PO-T1 (Kleber, Hersteller A)", "Betrag: 7.200,00 € › 6.960,00 €", "Zahltag: 11.01.2027 › 14.01.2027", "Beleg: Rechnung 1", "Hinweis: Hier ist schon", "2. Messestand: neu", "Netto: 1.600,00 €", "steht schon so",
+             "Betrag: 400,00 € (Schätzung) › 450,00 €", "Kategorie: Sonstiges › Software", "Januar 2027: 1.000,00 € › 1.240,00 € (240,00 € mehr)", "Februar 2027: 1.000,00 € › 989,50 € (10,50 € weniger)", "Mai 2027", "zählen 1.840,00 €", "Ja K-12"):
     pruefe(f"Vorschau zeigt „{text}“", text in aus, aus)
+pruefe("Kontostand: Monate ohne Unterschied und die Mitte fehlen", "Dezember 2026" not in aus and "April 2027" not in aus, aus)
+for wert, text in (({"monate": MONATE[:1]}, "keine Änderung bis Ende Dezember 2026"), ({"grund": "nicht alle Daten geladen"}, "nicht zu berechnen (nicht alle Daten geladen)"), ({"monate": []}, "nicht zu berechnen")):
+    kontostand["wert"] = wert
+    aus = lauf("kosten", "--datei", liste)
+    pruefe(f"Kontostand: „{text}“", text in aus and "Ja K-12" in aus, aus)
+kontostand["wert"] = None
+aus = lauf("kosten", "--datei", liste)
+pruefe("älteres Tool ohne Kontostand: Vorschau ohne diese Zeile", "Kontostand" not in aus and "Ja K-12" in aus, aus)
+kontostand["wert"] = {"monate": MONATE}
 
 t3(JA)
 aus = lauf("kosten-buchen", "K-12")

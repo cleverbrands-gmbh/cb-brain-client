@@ -9,7 +9,7 @@ Aufruf immer `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/cbtool.py" <befehl>`. Geht 
 
 1. Alte Werte und Beleg zusammentragen. Beträge genau, nie „rund“. Jede Zeile braucht einen Beleg; bei Schätzungen steht dort die Begründung.
 2. Liste als JSON schreiben und `kosten --datei <liste.json>` aufrufen. Das ändert nichts.
-3. Der Person die Vorschau vollständig zeigen und um „Ja K-12“ bitten. Mehr darf in der Nachricht nicht stehen.
+3. Der Person die Vorschau vollständig zeigen: je Zeile was, alt, neu und Beleg, dazu die Wirkung auf den Kontostand. Ab drei Zeilen als Tabelle, alle Zahlen wörtlich. Fehlt der Kontostand, den Grund nennen, nie selbst rechnen. Dann um „Ja K-12“ bitten. Mehr darf in der Nachricht nicht stehen.
 4. Erst danach `kosten-buchen K-12`. Nie ohne Ja aufrufen, nie die Prüfung umgehen, nie selbst in die Datenbank schreiben. Lehnt der Befehl ab, den Grund nennen und stehen bleiben.
 5. Ergebnis nennen, dazu `kosten-zurueck K-12`. Auch das Zurücknehmen braucht ein neues Ja.
 
