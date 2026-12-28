@@ -111,10 +111,12 @@ URTEILE = [{"konto": "CB", "von": "2026-12-21", "bis": "2026-12-23", "art": "Dea
 frage = {"sku": "T-1", "asin": "B0TESTAAAA", "produkt": "Testprodukt", "urteile": URTEILE}
 code, aus = lauf(["--artikel", "T-1"], res([], artikelTage=frage, auswahl={"status": "alle", "von": "2026-12-21", "bis": "2026-12-24"}))
 pruefe("Artikel: Urteil mit Grund zuerst, unbekannt bleibt unbekannt", aus == (
-    "T-1 · Testprodukt · B0TESTAAAA:\n  Deal · 21.12.2026 bis 23.12.2026: nein (G1)\n  Deal · 24.12.2026: unbekannt (G2)\n"
-    "Aktionen bei Amazon, alle, 21.12.2026 bis 24.12.2026: keine gefunden.\n" + STANDZEILE), aus)
+    "T-1 · Testprodukt · B0TESTAAAA:\n  Deal · CB · 21.12.2026 bis 23.12.2026: nein (G1)\n  Deal · CB · 24.12.2026: unbekannt (G2)\n"
+    "Aktionen bei Amazon, alle, 21.12.2026 bis 24.12.2026: keine sicher zuzuordnen. Das ist kein Nein, es gilt das Urteil oben.\n" + STANDZEILE), aus)
+code, aus = lauf(["--artikel", "T-1"], res([], artikelTage=dict(frage, urteile=URTEILE[:1])))
+pruefe("Artikel: nur bei einem klaren Urteil heißt es „keine gefunden“, das Konto steht immer da", "  Deal · CB · 21.12.2026 bis 23.12.2026: nein (G1)\nAktionen bei Amazon, laufend und geplant: keine gefunden.\n" in aus, aus)
 code, aus = lauf(["--artikel", "B0FREMD001"], res([], artikelTage={"sku": None, "asin": "B0FREMD001", "produkt": None, "urteile": [URTEILE[1], dict(URTEILE[1], konto="HLC")]}))
-pruefe("zwei Konten: das Konto steht dabei; Artikel ohne Produkt", "ohne SKU · nicht im Tool · B0FREMD001:\n  Deal CB · 24.12.2026" in aus and "  Deal HLC · 24.12.2026" in aus, aus)
+pruefe("zwei Konten; Artikel ohne Produkt", "ohne SKU · nicht im Tool · B0FREMD001:\n  Deal · CB · 24.12.2026" in aus and "  Deal · HLC · 24.12.2026" in aus, aus)
 
 ohne = aktion(artikel=[{"sku": "T-1", "asin": "B0TESTAAAA", "produkt": "Testprodukt"}])
 del ohne["rabatt"]

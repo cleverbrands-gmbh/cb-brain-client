@@ -1995,13 +1995,14 @@ def cmd_aktionen(args: list[str]) -> None:
     if at:
         print(" · ".join(t for t in (at.get("sku") or "ohne SKU", at.get("produkt") or "nicht im Tool", at.get("asin")) if t) + ":")
         urteile = at.get("urteile") or []
-        mit_konto = len({u.get("konto") for u in urteile}) > 1
         for u in urteile:
             tage = _datum_text(u.get("von"), voll=True) + (f" bis {_datum_text(u.get('bis'), voll=True)}" if u.get("bis") != u.get("von") else "")
-            print(f"  {u.get('art')}{' ' + str(u.get('konto')) if mit_konto else ''} · {tage}: {u.get('urteil')} ({u.get('grund')})")
+            print(f"  {u.get('art')} · {u.get('konto')} · {tage}: {u.get('urteil')} ({u.get('grund')})")
     zeit = "" if not aw.get("von") else f", {_datum_text(aw['von'], voll=True)}" + (f" bis {_datum_text(aw.get('bis'), voll=True)}" if aw.get("bis") != aw["von"] else "")
     titel = f"Aktionen bei Amazon, {aw.get('status')}{zeit}"
-    if not liste:
+    if not liste and at and any(u.get("urteil") == "unbekannt" for u in at.get("urteile") or []):
+        print(f"{titel}: keine sicher zuzuordnen. Das ist kein Nein, es gilt das Urteil oben.")
+    elif not liste:
         print(f"{titel}: keine gefunden.")
     else:
         _kopf(titel, res, liste)
