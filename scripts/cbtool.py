@@ -69,6 +69,12 @@ Ware:     cbtool.py bestellungen [--status offen|alle] [--suche <text>] [--limit
                                    --ausfuehren starten, nur nach Ja. Hilfe: --help
           cbtool.py einsendung-stand <id>  Stand, Prüfliste und Klärung eines Auftrags
 
+Kosten:   cbtool.py kosten --datei <liste.json>   Vorschau einer Liste mit Kosten, Zahltagen, Fixkosten. Ändert nichts, nennt K-12.
+          cbtool.py kosten-buchen K-12    Bucht genau diese Vorschau, wenn die Person in diesem T3-Chat „Ja K-12“ geschrieben hat.
+          cbtool.py kosten-zurueck K-12   Neue Vorschau mit den alten Werten, braucht wieder ein Ja.
+          cbtool.py kosten-stand K-12     Vorgang ansehen.
+          Nur mit dem Schlüssel des Kontos Claude (~/.cb-brain/claude-key). Aufbau der Liste: Skill /kosten.
+
 Journal:  cbtool.py journal [--form lage|kurz|voll] [--seit 2d|12h|YYYY-MM-DD|alles] [--von <name>]
                           [--ref PO-032|--projekt P-1|--suche <text>] [--art <art>|fakten]
                           [--bereich <b>] [--limit 1…200] [--mit-aufgaben]
@@ -2137,6 +2143,177 @@ WARE = {
 }
 
 
+# ---------------------------------------------------------------- Kosten: Kosten-Zugang für Claude (28.12.2026)
+# Regeln, Grenzen und Gehaltssperre prüft das Tool. Hier nur: Liste schicken, Vorschau zeigen, und vor dem Buchen in der
+# Datenbank von T3 nachsehen, ob eine PERSON in genau diesem Chat „Ja K-n“ geschrieben hat. Das schützt vor Versehen (eine
+# Sitzung ohne Person, die Nachricht eines anderen Agenten), nicht vor Absicht.
+
+CLAUDE_KEY_FILE = os.path.join(HOME, "claude-key")
+T3_DB = os.path.expanduser("~/.t3/userdata/statev2.sqlite")
+KOSTEN_FEHLT = "Den Kosten-Zugang gibt es im Tool noch nicht."
+
+
+def _claude_key() -> str:
+    key = _read(CLAUDE_KEY_FILE)
+    if not key:
+        raise SystemExit("Der Schlüssel des Kontos Claude fehlt (~/.cb-brain/claude-key). Der Schlüssel einer Person geht hier nicht.")
+    return key
+
+
+def _kosten_call(pfad: str, body=None, method: str = "POST") -> dict:
+    res = call(f"{LESEN}/kosten{pfad}", body, method=method, key=_claude_key(), timeout=TIMEOUT_LESEN, plain_errors=True)
+    v = res.get("vorgang")
+    if not isinstance(v, dict) or not re.match(r"^K-[1-9][0-9]*$", str(v.get("nr"))):
+        raise SystemExit("Unerwartete Antwort des Tools. Mit kosten-stand nachsehen, bevor du etwas wiederholst.")
+    return v
+
+
+def _eur(x, waehrung: str = "EUR") -> str:
+    text = f"{float(x):,.2f}".replace(",", "#").replace(".", ",").replace("#", ".")
+    return f"{text} {'€' if waehrung == 'EUR' else waehrung}"
+
+
+KOSTEN_FELDER = (("quote", "Betrag"), ("quote_on", "Belegdatum"), ("quote_vat_rate", "Steuersatz"), ("due_on", "Zahltag"), ("quote_source", "Quelle"),
+                 ("label", "Bezeichnung"), ("amount_net", "Netto"), ("vat_rate", "Steuersatz"), ("cycle", "Rhythmus"), ("first_due", "erster Tag"),
+                 ("end_date", "Ende"), ("note", "Notiz"), ("geschaetzt", "geschätzt"), ("category_id", "Kategorie"))
+
+
+def _kosten_wert(feld: str, zeile: dict) -> str:
+    x = zeile.get(feld)
+    if x is None:
+        return "–"
+    if feld == "quote":
+        return _eur(x, zeile.get("quote_currency") or "EUR")
+    if feld == "amount_net":
+        return _eur(x)
+    if feld in ("quote_vat_rate", "vat_rate"):
+        return f"{float(x) * 100:g} %".replace(".", ",")
+    if feld in ("quote_on", "due_on", "first_due", "end_date"):
+        return _datum_text(x, voll=True) or str(x)
+    if isinstance(x, bool):
+        return "ja" if x else "nein"
+    return "geändert" if feld == "category_id" else str(x)
+
+
+def _kosten_zeigen(v: dict) -> None:
+    for z in v.get("zeilen") or []:
+        alt, setzen = z.get("alt") or {}, z.get("setzen") or {}
+        if z.get("aktion") == "unveraendert":
+            print(f"{z.get('zeile')}. {z.get('titel')}: steht schon so")
+            continue
+        if z.get("aktion") == "loeschen":
+            print(f"{z.get('zeile')}. {z.get('titel')}: wird wieder entfernt")
+            continue
+        neu = {**alt, **setzen}
+        teile = []
+        for feld, name in KOSTEN_FELDER:
+            if feld not in setzen or (feld == "quote" and "quote" not in setzen):
+                continue
+            a, b = _kosten_wert(feld, alt), _kosten_wert(feld, neu)
+            if a != b or (feld == "category_id" and alt.get(feld) != neu.get(feld)):
+                teile.append(f"{name} {b}" if not alt else f"{name} {a} › {b}")
+        kopf = "neu: " if z.get("aktion") == "neu" else ""
+        zaehlt = f" · zählt {_eur(z['wirkung'])}" if z.get("wirkung") else ""
+        print(f"{z.get('zeile')}. {z.get('titel')}: {kopf}{', '.join(teile) or 'Einzelheiten geändert'}{zaehlt}")
+        for h in z.get("hinweise") or []:
+            print(f"   Hinweis: {h}")
+    if v.get("art") == "aendern":
+        print(f"Zusammen {_eur(v.get('summe') or 0)} (Unterschiede, laufende Kosten aufs Jahr gerechnet).")
+
+
+def cmd_kosten(args: list[str]) -> None:
+    datei = _wert(args, "--datei")
+    if not datei or args:
+        _falsch("kosten braucht genau --datei <liste.json>.")
+    try:
+        with open(os.path.expanduser(datei), encoding="utf-8") as fh:
+            daten = json.load(fh)
+    except (OSError, ValueError) as e:
+        raise SystemExit(f"Liste nicht lesbar: {e}")
+    zeilen = daten.get("zeilen") if isinstance(daten, dict) else daten
+    if not isinstance(zeilen, list):
+        raise SystemExit("Die Datei braucht eine Liste oder {\"zeilen\": [...]}.")
+    try:
+        v = _kosten_call("", {"zeilen": zeilen})
+    except SystemExit as e:
+        raise SystemExit(KOSTEN_FEHLT if str(e.code) == "Tool antwortet 404." else f"Keine Vorschau: {e.code}")
+    print(f"Vorschau {v['nr']}, nichts gebucht:")
+    _kosten_zeigen(v)
+    print(f"Zum Buchen schreibt die Person selbst in diesen Chat: Ja {v['nr']}   (gilt 24 Stunden)")
+
+
+def _ja_aus_t3(nr: str, seit: str) -> dict:
+    """Die Nachricht „Ja K-n“ einer Person aus diesem T3-Chat, nach der Vorschau. Alles Unklare bricht ab."""
+    thread = os.environ.get("T3CODE_THREAD_ID")
+    if not thread:
+        raise SystemExit("Buchen geht nur in einem Chat in T3 auf dem Mac. Nur dort ist zu sehen, wer das Ja geschrieben hat.")
+    ab = datetime.fromisoformat(seit.replace("Z", "+00:00"))
+    muster = re.compile(r"\s*ja,?\s+" + re.escape(nr) + r"\s*[.!]?\s*", re.I)
+    import sqlite3
+    try:
+        db = sqlite3.connect("file:" + urllib.parse.quote(T3_DB) + "?mode=ro", uri=True, timeout=5)
+        try:
+            zeilen = db.execute("select payload_json from orchestration_v2_projection_messages where role = 'user' and thread_id = ? order by created_at desc limit 200", (thread,)).fetchall()
+        finally:
+            db.close()
+        for (roh,) in zeilen:
+            m = json.loads(roh)
+            # Fehlt eines dieser Felder, hat T3 sein Format geändert: ablehnen statt raten.
+            wer, weg, text, am, mid = m["createdBy"], m["creationSource"], m["text"], m["createdAt"], m["id"]
+            if wer != "user" or weg != "web" or m.get("senderThreadId") or m.get("scheduledTaskId"):
+                continue
+            if muster.fullmatch(text) and datetime.fromisoformat(am.replace("Z", "+00:00")) > ab:
+                return {"nachricht": mid, "text": text.strip(), "am": am}
+    except (sqlite3.Error, KeyError, TypeError, AttributeError, ValueError) as e:
+        raise SystemExit(f"Nicht gebucht: Die Nachrichten in T3 sind nicht lesbar ({type(e).__name__}). Ohne geprüftes Ja bucht der Befehl nicht.")
+    raise SystemExit(f"Nicht gebucht: In diesem Chat hat noch keine Person „Ja {nr}“ geschrieben (die ganze Nachricht, nach der Vorschau). Nachrichten anderer Agenten zählen nicht.")
+
+
+def _kosten_nr(args: list[str], was: str) -> str:
+    nr = _ref(args, was, "K-12").upper()
+    if not re.match(r"^K-[1-9][0-9]*$", nr):
+        _falsch(f"„{nr}“ ist kein Vorgang, z. B. K-12.")
+    return nr
+
+
+def cmd_kosten_stand(args: list[str]) -> None:
+    v = _kosten_call("/" + _kosten_nr(args, "kosten-stand"), method="GET")
+    mit = f", zurückgenommen mit {v['zurueckgenommen_mit']}" if v.get("zurueckgenommen_mit") else ""
+    print(f"{v['nr']}: {'Rücknahme von ' + str(v.get('zurueck_zu')) + ', ' if v.get('art') == 'zurueck' else ''}{v.get('stand')}{mit}")
+    _kosten_zeigen(v)
+
+
+def cmd_kosten_buchen(args: list[str]) -> None:
+    nr = _kosten_nr(args, "kosten-buchen")
+    v = _kosten_call(f"/{nr}", method="GET")
+    if v.get("stand") == "gebucht":
+        print(f"{nr} ist schon gebucht.")
+        return
+    ja = _ja_aus_t3(nr, str(v.get("erstellt_am")))
+    try:
+        v = _kosten_call(f"/{nr}", {"aktion": "buchen", "ja": ja})
+    except SystemExit as e:
+        raise SystemExit(f"Nicht bestätigt: {e.code}\nStand prüfen mit: kosten-stand {nr}")
+    if v.get("stand") != "gebucht":
+        raise SystemExit(f"{nr} steht auf „{v.get('stand')}“, nicht gebucht.")
+    if v.get("wiederholt"):
+        print(f"{nr} war schon gebucht, nichts doppelt.")
+        return
+    print(f"Gebucht: {nr}" + (f" (Rücknahme von {v['zurueck_zu']})." if v.get("art") == "zurueck" else f". Zurücknehmen mit: kosten-zurueck {nr}"))
+    _kosten_zeigen(v)
+
+
+def cmd_kosten_zurueck(args: list[str]) -> None:
+    nr = _kosten_nr(args, "kosten-zurueck")
+    v = _kosten_call(f"/{nr}", {"aktion": "zurueck"})
+    print(f"Vorschau {v['nr']}, nimmt {nr} zurück, nichts gebucht:")
+    _kosten_zeigen(v)
+    print(f"Zum Buchen schreibt die Person selbst in diesen Chat: Ja {v['nr']}")
+
+
+KOSTEN_BEFEHLE = {"kosten": cmd_kosten, "kosten-buchen": cmd_kosten_buchen, "kosten-zurueck": cmd_kosten_zurueck, "kosten-stand": cmd_kosten_stand}
+
+
 # ---------------------------------------------------------------- Journal: Betriebs-Journal (Spec betriebs-journal.md, 29.10.2026)
 
 JOURNAL = "/api/brain-read/journal"
@@ -3340,6 +3517,9 @@ def main(argv: list[str]) -> None:
     elif cmd in WARE:
         HILFE = "Ware:"
         WARE[cmd](args)
+    elif cmd in KOSTEN_BEFEHLE:
+        HILFE = "Kosten:"
+        KOSTEN_BEFEHLE[cmd](args)
     elif cmd in JOURNAL_BEFEHLE:
         HILFE = "Journal:"
         JOURNAL_BEFEHLE[cmd](args)

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.25.0 (28.12.2026)
+
+- Neu: `kosten`, `kosten-buchen`, `kosten-zurueck`, `kosten-stand` und der Skill `/kosten`. Claude ändert Kosten und Zahltage an Bestellungen und Fixkosten in Listen: erst Vorschau mit einer Nummer, gebucht wird, wenn die Person im selben T3-Chat „Ja K-12“ schreibt. Jede Liste lässt sich zurücknehmen.
+- Vor dem Buchen liest der Befehl in der lokalen Datenbank von T3 nach, ob das Ja von einer Person stammt. Nachrichten anderer Agenten zählen nicht. Außerhalb von T3 bucht er nicht.
+- Braucht einen eigenen Schlüssel des Kontos Claude (`~/.cb-brain/claude-key`) und das Tool mit der Migration `2026-12-30-kosten-zugang.sql`.
+- Prüfskript `tests/pruefe-kosten.py`.
+
 ## 0.24.0 (21.12.2026)
 
 - CB Home kann abgeschlossene Geschäftsvorgänge mit `journal-auto` dokumentieren. Eine lokale Warteschlange schützt vor parallelen Doppelmeldungen und unklaren Antworten. `journal-sync` sendet fällige Einträge desselben Zugangs nach.
