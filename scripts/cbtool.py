@@ -2161,7 +2161,10 @@ def _claude_key() -> str:
 
 
 def _kosten_call(pfad: str, body=None, method: str = "POST") -> dict:
-    res = call(f"{LESEN}/kosten{pfad}", body, method=method, key=_claude_key(), timeout=TIMEOUT_LESEN, plain_errors=True)
+    try:
+        res = call(f"{LESEN}/kosten{pfad}", body, method=method, key=_claude_key(), timeout=TIMEOUT_LESEN, plain_errors=True)
+    except (OSError, http.client.HTTPException, ValueError):
+        raise SystemExit("Das Tool hat nicht rechtzeitig geantwortet. Eine Vorschau darfst du wiederholen, sie bucht nichts.")
     v = res.get("vorgang")
     if not isinstance(v, dict) or not re.match(r"^K-[1-9][0-9]*$", str(v.get("nr"))):
         raise SystemExit("Unerwartete Antwort des Tools. Mit kosten-stand nachsehen, bevor du etwas wiederholst.")
@@ -2313,7 +2316,7 @@ def _kosten_nr(args: list[str], was: str) -> str:
 
 
 def cmd_kosten_stand(args: list[str]) -> None:
-    v = _kosten_call("/" + _kosten_nr(args, "kosten-stand"), method="GET")
+    v = _kosten_call("/" + _kosten_nr(args, "kosten-stand") + "?kontostand=1", method="GET")
     mit = f", zurückgenommen mit {v['zurueckgenommen_mit']}" if v.get("zurueckgenommen_mit") else ""
     print(f"{v['nr']}: {'Rücknahme von ' + str(v.get('zurueck_zu')) + ', ' if v.get('art') == 'zurueck' else ''}{v.get('stand')}{mit}")
     _kosten_zeigen(v)

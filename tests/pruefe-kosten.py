@@ -155,6 +155,17 @@ pruefe("schon gebucht: kein zweiter Aufruf", "schon gebucht" in lauf("kosten-buc
 stand["stand"] = "vorschau"
 aus = lauf("kosten-zurueck", "K-12")
 pruefe("Zurücknehmen ist erst eine Vorschau mit eigener Nummer", anfragen[0][2] == {"aktion": "zurueck"} and "Vorschau K-13" in aus and "Ja K-13" in aus and "wird wieder entfernt" in aus, aus)
+echt = cb.urllib.request.urlopen
+def haengt(req, timeout=None):
+    raise TimeoutError("timed out")
+cb.urllib.request.urlopen = haengt
+for args in (("kosten", "--datei", liste), ("kosten-zurueck", "K-12"), ("kosten-stand", "K-12")):
+    pruefe(f"{args[0]}: Tool antwortet nicht, klarer Satz statt Absturz", "nicht rechtzeitig" in lauf(*args))
+cb.urllib.request.urlopen = lambda req, timeout=None: haengt(req) if req.get_method() == "POST" else echt(req, timeout)
+t3(JA)
+aus = lauf("kosten-buchen", "K-12")
+pruefe("Buchen ohne Antwort: Stand prüfen mit", "nicht rechtzeitig" in aus and "kosten-stand K-12" in aus, aus)
+cb.urllib.request.urlopen = echt
 status.update(code=422, error="Zeile 1: erlaubt sind 5.000 € je Eintrag.")
 pruefe("Grenze: Satz des Tools steht in der Ausgabe", "erlaubt sind 5.000 €" in lauf("kosten", "--datei", liste))
 status.update(code=404, error="")
