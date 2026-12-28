@@ -43,7 +43,12 @@ Ware:     cbtool.py bestellungen [--status offen|alle] [--suche <text>] [--limit
                                    [--suche <text>] [--marktplatz DE|US|alle] [--limit <n>]
           cbtool.py absatz [--suche <sku|name>] [--von YYYY-MM-DD] [--bis YYYY-MM-DD]
                            [--kanal amazon|shop|alle] [--je produkt|tag|woche]
-          Lesen. Limit 1-200 (Standard 50, bestand 200). Bis drei Treffer: mit Einzelheiten und Link.
+          cbtool.py aktionen [--status laufend|geplant|beendet|alle] [--artikel <sku|asin>]
+                             [--tag YYYY-MM-DD | --von YYYY-MM-DD --bis YYYY-MM-DD]
+                             [--art deal|coupon|preisaktion|warenkorb] [--konto cb|hlc] [--limit <n>]
+                             Deals, Coupons und Preisaktionen bei Amazon. Ohne Angabe laufende und geplante, mit
+                             Zeitraum alle. --artikel (SKU wörtlich oder ASIN) sagt je Tag ja, nein oder unbekannt.
+          Lesen. Limit 1-200 (Standard 50, bestand und aktionen 200). Bis drei Treffer: mit Einzelheiten und Link.
           cbtool.py bestellung-eta PO-020 --eta YYYY-MM-DD --grund <satz> [--quelle <link>] [--ausfuehren]
                                    bestätigten Termin einer offenen PO verschieben; ohne --ausfuehren nur Vorschau,
                                    mit --ausfuehren eintragen (nur nach Ja der Person)
@@ -778,6 +783,7 @@ STAND_TEXT = {
     "letzterLauf": ("letzter Planungslauf", _zeitpunkt),
     "lager": ("Lager", str),
     "neuSeit": ("neu seit", _datum_text),
+    "aktionenStand": ("Amazon-Übersicht", str),
     # bestand, bestellplanung: Satz des Tools; Beschriftung wie bis 0.20.0. Neben dem Satz zum Bestand „Hinweis:“ (_stand).
     "hinweis": ("hinweis", str),
 }
@@ -1958,6 +1964,65 @@ def cmd_absatz(args: list[str]) -> None:
     _stand(res)
 
 
+# ---- Aktionen bei Amazon (28.12.2026)
+
+def _aktion_dauer(a: dict) -> str:
+    """„20.12.2026 bis 30.12.2026“; die Uhrzeit steht nur da, wenn sie nicht Tagesanfang oder Tagesende ist."""
+    von = (_zeitpunkt(a.get("beginn")) or "?").replace(" 00:00", "")
+    bis = (_zeitpunkt(a.get("ende")) or "?").replace(" 23:59", "")
+    return f"{von} bis {bis}"
+
+
+def _aktion_preis(a: dict, z: dict) -> str | None:
+    """None ohne Preisrecht (das Feld fehlt) und bei Aktionen, die keinen Preis je Artikel haben."""
+    if z.get("aktionspreis") is not None:
+        return _eur(z["aktionspreis"]) if z.get("waehrung") == "EUR" else f"{_dez(z['aktionspreis'])} {z.get('waehrung')}"
+    return "Preis unbekannt" if "aktionspreis" in z and a.get("art") in ("Deal", "Preisaktion") else None
+
+
+def cmd_aktionen(args: list[str]) -> None:
+    status = _wahl(_wert(args, "--status"), "--status", ("laufend", "geplant", "beendet", "alle"))
+    artikel = _wert(args, "--artikel")
+    tag, von, bis = (_tag_param(_wert(args, n), n) for n in ("--tag", "--von", "--bis"))
+    art = _wahl(_wert(args, "--art"), "--art", ("deal", "coupon", "preisaktion", "warenkorb"))
+    konto = _wahl(_wert(args, "--konto"), "--konto", ("cb", "hlc"))
+    limit = _zahl(_wert(args, "--limit"), "--limit", 1, 200) or 200
+    _rest_leer(args)
+    res = _ware_get("/aktionen", {"status": status, "artikel": artikel, "tag": tag, "von": von, "bis": bis, "art": art, "konto": konto, "limit": limit})
+    aw, liste = res.get("auswahl") or {}, res.get("aktionen") or []
+    # Zuerst das Urteil je Artikel und Tag: Es beantwortet „war X im Deal?“, die Liste darunter nicht.
+    at = res.get("artikelTage")
+    if at:
+        print(" · ".join(t for t in (at.get("sku") or "ohne SKU", at.get("produkt") or "nicht im Tool", at.get("asin")) if t) + ":")
+        urteile = at.get("urteile") or []
+        for u in urteile:
+            tage = _datum_text(u.get("von"), voll=True) + (f" bis {_datum_text(u.get('bis'), voll=True)}" if u.get("bis") != u.get("von") else "")
+            print(f"  {u.get('art')} · {u.get('konto')} · {tage}: {u.get('urteil')} ({u.get('grund')})")
+    zeit = "" if not aw.get("von") else f", {_datum_text(aw['von'], voll=True)}" + (f" bis {_datum_text(aw.get('bis'), voll=True)}" if aw.get("bis") != aw["von"] else "")
+    titel = f"Aktionen bei Amazon, {aw.get('status')}{zeit}"
+    if not liste and at and any(u.get("urteil") == "unbekannt" for u in at.get("urteile") or []):
+        print(f"{titel}: keine sicher zuzuordnen. Das ist kein Nein, es gilt das Urteil oben.")
+    elif not liste:
+        print(f"{titel}: keine gefunden.")
+    else:
+        _kopf(titel, res, liste)
+        for a in liste:
+            teile = [a.get("art"), a.get("status"), _aktion_dauer(a), a.get("konto"), a.get("event"), a.get("bedingung"), a.get("rabatt")]
+            if not a.get("artikel"):
+                teile.append(a.get("umfang"))
+            print("  " + " · ".join(str(t) for t in teile if t))
+            for z in a.get("artikel") or []:
+                teile = [z.get("sku") or "ohne SKU", z.get("produkt") or f"nicht im Tool, ASIN {z.get('asin')}", _aktion_preis(a, z)]
+                print("    " + " · ".join(t for t in teile if t))
+            for h in a.get("hinweise") or []:
+                print(f"    Hinweis: {h}")
+        if res.get("gekuerzt"):
+            print(f"Gekürzt: {len(liste)} von {res.get('anzahl')} gezeigt; Zeitraum, --art oder --artikel eingrenzen.")
+    for h in res.get("hinweise") or []:
+        print(f"Hinweis: {h}")
+    _stand(res)
+
+
 # ---------------------------------------------------------------- Einsendung starten (Tür einsendung_starten, 06.11.2026)
 
 EINSENDUNG_START_HILFE = """einsendung-starten: Einsendungs-Auftrag im Tool starten, derselbe Ablauf wie im Dialog (Tool-Tür einsendung_starten).
@@ -2134,6 +2199,7 @@ WARE = {
     "fall": cmd_fall,
     "bestellplanung": cmd_bestellplanung,
     "absatz": cmd_absatz,
+    "aktionen": cmd_aktionen,
 }
 
 

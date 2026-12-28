@@ -1,6 +1,6 @@
 ---
 name: ware
-description: Liest Bestellungen (POs), Sendungen zu Amazon, Bestand, Bestellplanung und Absatz aus dem CleverBrands-Tool; verschiebt den bestätigten Termin (ETA) einer offenen PO, meldet Meilensteine und Wareneingänge, Einsendungen als abgeholt oder eingebucht und Abholungen von Direktlieferungen (mit Amazon-ID), alles nur nach Ja der Person. Für Fragen wie „Wo steht PO-049?“, „Was ist unterwegs zu Amazon?“, „Wie viel Lavendelsäckchen liegt wo?“, „Wann muss die nächste Bestellung raus?“, „Wie lief Produkt X letzte Woche auf Amazon und im Shop?“, auch für Lieferant, ETA, Wareneingang, FBA-Bestand, Lager, Verkäufe, Sitzungen, Conversion.
+description: Liest Bestellungen (POs), Sendungen zu Amazon, Bestand, Bestellplanung, Absatz und Amazon-Aktionen (Deals, Coupons) aus dem CleverBrands-Tool; verschiebt den bestätigten Termin (ETA) einer offenen PO, meldet Meilensteine und Wareneingänge, Einsendungen als abgeholt oder eingebucht und Abholungen von Direktlieferungen (mit Amazon-ID), alles nur nach Ja der Person. Für Fragen wie „Wo steht PO-049?“, „Was ist unterwegs zu Amazon?“, „Wie viel Lavendelsäckchen liegt wo?“, „Wann muss die nächste Bestellung raus?“, „Wie lief Produkt X letzte Woche auf Amazon und im Shop?“, „Welche Deals laufen?“, auch für Lieferant, ETA, Wareneingang, FBA-Bestand, Lager, Verkäufe, Sitzungen, Conversion.
 ---
 
 # /ware
@@ -22,6 +22,7 @@ Aufruf immer `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/cbtool.py" <befehl>`. Lesen
 | Ein Fall im Einzelnen | `fall <FBA-ID> <SKU>` (beide wörtlich): Nachbarn im Saldo, Tage, Frist (Annahme, warnt nur) oder der Grund, warum es kein Fall ist |
 | Wann muss die nächste Bestellung raus? | `bestellplanung`, `--status faellig` (nächste 4 Wochen) oder `ueberfaellig`, `--marktplatz DE\|US`, `--suche` |
 | Wie lief Produkt X? | `absatz --suche <SKU oder Name>`, Zeitraum `--von/--bis YYYY-MM-DD` (Standard 30 Tage bis gestern, höchstens 400), `--kanal amazon\|shop`, `--je tag\|woche` für den Verlauf |
+| Welche Aktionen laufen oder kommen? War X im Deal? Was war im Angebot? | `aktionen` (laufende und geplante), Zeitraum `--tag` oder `--von/--bis YYYY-MM-DD`, `--artikel <SKU wörtlich oder ASIN>` (SKU vorher mit `bestand --suche`), `--art deal\|coupon\|preisaktion\|warenkorb`, `--status`, `--konto cb\|hlc` |
 
 | Termin einer PO verschieben (nur nach Ja) | `bestellung-eta PO-020 --eta YYYY-MM-DD --grund "<satz>" [--quelle <link>]`, erst ohne, dann mit `--ausfuehren` |
 | Meilenstein oder Wareneingang melden (nur nach Ja) | `bestellung-meilenstein PO-032 --schritt fertig\|konfektionierer-eingang\|konfektionierer-versand\|eingang --datum YYYY-MM-DD --menge <n> --beleg "<satz>"`, erst ohne, dann mit `--ausfuehren` |
@@ -38,6 +39,7 @@ Relative Zeiträume („letzte Woche“, „seit August“) vom heutigen Datum a
 - „Wo ist die Ware?“ beantwortet die Lage (`Lage Wird eingebucht seit …`), nicht der Status: Der Status ist die Buchung im Tool. Lage-Aufteilung in `bestand` nicht mit „unterwegs“ addieren, sie ist ein Teil davon. „Ohne Einsendung“ steht nicht in der Aufteilung; Art `bestellung` und Direktlieferungen können in „unterwegs“ stecken, nicht addieren. „Lage unbekannt“ heißt: Amazon-Daten nicht geladen, nichts daraus schließen.
 - Status-Texte („+2 T überfällig“, „Fertig, liegt 6 T“) unverändert wiedergeben. Zahlen nicht selbst summieren oder umrechnen, wenn die Ausgabe sie schon zeigt.
 - Immer den Stand nennen (letzte Zeile der Ausgabe, z. B. „Amazon-Bestand vom 13.10.“), bei Amazon-Zahlen besonders, weil sie einen Tag oder mehr hinterherlaufen. Beim Bestand kommt der Stand als fertiger Satz aus dem Tool (`Bestand: Amazon-Bestand heute 06:10 (Amazon direkt)`, je SKU `(heute 06:10)`): genau diesen Satz einmal wörtlich nennen, nicht umformulieren und kein zweites Datum daneben stellen.
+- Aktionen: „War X im Deal?“ beantwortet nur die Zeile mit ja, nein, nichts geplant oder unbekannt oben in der Ausgabe von `--artikel`. „Unbekannt“ nie als nein weitergeben, den Grund nennen. Steht „nicht aktuell“ da, das zuerst sagen. „Noch nicht freigegeben“ und „Preise nicht freigegeben“ unverändert weitergeben und keinen anderen Weg suchen.
 - Bei einer einzelnen PO, Sendung oder einem Produkt den Link aus der Ausgabe mitgeben.
 - Endet die Ausgabe mit „Gekürzt“: das sagen und mit `--suche` eingrenzen statt raten.
 
